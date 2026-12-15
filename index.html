@@ -147,6 +147,62 @@
       to { transform: translateY(0) scale(1); opacity: 1; }
     }
     .toast-enter { animation: toastIn 0.25s ease-out forwards; }
+
+    /* Side Drawer slide animation */
+    .drawer-panel {
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* IELTS Focused Room Dark Mode (Eye-friendly Slate + Pastel Accents) */
+    .ielts-room.ielts-dark {
+      background-color: #181822;
+      color: #EAE8F4;
+    }
+    .ielts-room.ielts-dark .room-topbar,
+    .ielts-room.ielts-dark .room-bottombar {
+      background-color: #20202E;
+      border-color: #2E2D40;
+      color: #EAE8F4;
+    }
+    .ielts-room.ielts-dark .room-pane {
+      background-color: #1C1C28;
+      color: #E2DFF0;
+    }
+    .ielts-room.ielts-dark .room-card {
+      background-color: #252536;
+      border-color: #36354C;
+      color: #EAE8F4;
+    }
+    .ielts-room.ielts-dark .room-muted {
+      color: #A5A1BE;
+    }
+    .ielts-room.ielts-dark .room-input {
+      background-color: #181824;
+      border-color: #464463;
+      color: #FFFFFF;
+    }
+    .ielts-room.ielts-dark .room-btn {
+      background-color: #2A2A3D;
+      border-color: #3E3D57;
+      color: #E2DFF0;
+    }
+    .ielts-room.ielts-dark .room-btn:hover {
+      border-color: #A78BFA;
+    }
+    .ielts-room.ielts-dark .hl-yellow { background-color: #854D0E; color: #FEF9C3; }
+    .ielts-room.ielts-dark .hl-pink { background-color: #9D174D; color: #FCE7F3; }
+    .ielts-room.ielts-dark .hl-mint { background-color: #065F46; color: #D1FAE5; }
+    .ielts-room.ielts-dark .evidence-active { background-color: #854D0E; color: #FEF08A; }
+
+    /* Draggable split resizer */
+    .split-resizer {
+      width: 8px;
+      cursor: col-resize;
+      transition: background-color 0.15s ease;
+    }
+    .split-resizer:hover, .split-resizer.dragging {
+      background-color: rgba(124, 58, 237, 0.35);
+    }
   </style>
 </head>
 <body class="min-h-screen flex flex-col">
@@ -331,23 +387,56 @@
 
   <!-- ==================== MAIN APP SHELL ==================== -->
   <div id="app-shell" class="hidden min-h-screen flex flex-col">
-    <!-- Top Header -->
-    <header class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b-2 border-creamSoft px-3 sm:px-6 py-2.5">
-      <div class="max-w-7xl mx-auto flex items-center justify-between gap-2">
-        <!-- Brand -->
-        <button onclick="navigateTo('dashboard')" class="flex items-center gap-2.5 text-left shrink-0">
-          <div class="w-10 h-10 rounded-2xl bg-gradient-to-br from-blush/70 via-butter/60 to-mint/70 flex items-center justify-center shadow-sm text-lg">🌸</div>
+    <!-- Slide-out Navigation Drawer (DOL-inspired, Pastel Cri & Ge) -->
+    <div id="side-drawer-backdrop" onclick="closeSideDrawer()" class="fixed inset-0 z-[90] bg-ink/35 backdrop-blur-[2px] hidden"></div>
+    <aside id="side-drawer" class="drawer-panel fixed top-0 left-0 bottom-0 z-[95] w-72 max-w-[85vw] bg-white border-r-2 border-creamSoft shadow-soft -translate-x-full flex flex-col">
+      <div class="p-4 border-b-2 border-creamSoft flex items-center justify-between">
+        <button onclick="closeSideDrawer(); navigateTo('dashboard');" class="flex items-center gap-2.5 text-left">
+          <div class="w-10 h-10 rounded-2xl bg-gradient-to-br from-blush/75 via-butter/65 to-mint/75 flex items-center justify-center shadow-sm text-lg">🌸</div>
           <div>
-            <div class="font-display font-bold text-base sm:text-lg text-ink leading-tight">Cri and Ge</div>
-            <div id="header-role-sub" class="text-[11px] font-bold text-lavenderDeep leading-tight">Học viên</div>
+            <div class="font-display font-bold text-lg text-ink leading-tight">Cri and Ge</div>
+            <div class="text-[11px] font-bold text-lavenderDeep">Tự học Tiếng Anh & IELTS</div>
           </div>
         </button>
+        <button onclick="closeSideDrawer()" class="w-9 h-9 rounded-xl bg-creamSoft hover:bg-blush/50 text-inkLight flex items-center justify-center" aria-label="Đóng menu">
+          <i class="fa-solid fa-xmark"></i>
+        </button>
+      </div>
+      <div id="side-drawer-nav" class="flex-1 overflow-y-auto p-3 space-y-4"></div>
+      <div class="p-3.5 border-t-2 border-creamSoft bg-cream/60 text-[11px] text-inkLight flex items-center justify-between">
+        <span id="drawer-user-summary" class="font-bold truncate max-w-[165px]">Học viên</span>
+        <button onclick="closeSideDrawer(); handleLogout();" class="px-2.5 py-1.5 rounded-xl bg-blush/45 text-blushDeep font-extrabold">Thoát</button>
+      </div>
+    </aside>
 
-        <!-- Desktop Navigation -->
-        <nav id="desktop-nav" class="hidden lg:flex items-center gap-1 overflow-x-auto no-scrollbar"></nav>
+    <!-- Minimalist Top Header -->
+    <header id="app-header" class="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b-2 border-creamSoft px-3 sm:px-6 py-2.5">
+      <div class="max-w-7xl mx-auto flex items-center justify-between gap-2">
+        <!-- Left: Hamburger Menu + Brand -->
+        <div class="flex items-center gap-2 sm:gap-3 shrink-0">
+          <button onclick="toggleSideDrawer()" aria-label="Mở menu điều hướng" class="w-10 h-10 rounded-2xl bg-creamSoft hover:bg-lavender/40 text-ink flex items-center justify-center text-base">
+            <i class="fa-solid fa-bars"></i>
+          </button>
+          <button onclick="navigateTo('dashboard')" class="flex items-center gap-2.5 text-left">
+            <div class="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl bg-gradient-to-br from-blush/70 via-butter/60 to-mint/70 flex items-center justify-center shadow-sm text-lg">🌸</div>
+            <div>
+              <div class="font-display font-bold text-base sm:text-lg text-ink leading-tight">Cri and Ge</div>
+              <div id="header-role-sub" class="text-[11px] font-bold text-lavenderDeep leading-tight">Học viên</div>
+            </div>
+          </button>
+        </div>
+
+        <!-- Center Quick Pills (Desktop only, clean & minimal) -->
+        <nav id="desktop-nav" class="hidden xl:flex items-center gap-1.5"></nav>
 
         <!-- Right Utility Controls -->
         <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <!-- Global Quick Search -->
+          <button onclick="openGlobalSearchModal()" title="Tìm nhanh đề thi, ngữ pháp, từ vựng..." class="w-9 h-9 sm:w-auto sm:px-3 sm:py-2 rounded-xl bg-creamSoft hover:bg-lavender/35 text-inkLight hover:text-lavenderDeep flex items-center justify-center gap-1.5 text-xs font-bold">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <span class="hidden md:inline">Tìm nhanh</span>
+          </button>
+
           <!-- Cloud Sync Indicator -->
           <button id="cloud-status-pill" onclick="showCloudStatusInfo()" title="Trạng thái đồng bộ Firebase Cloud" class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-creamSoft text-inkLight text-[11px] font-bold border border-lavender/40">
             <span class="w-2 h-2 rounded-full bg-butterDeep animate-pulse"></span>
@@ -356,7 +445,7 @@
 
           <!-- Mode Switcher (Super Admin / Teacher) -->
           <button id="mode-switch-btn" onclick="toggleViewMode()" class="hidden items-center gap-1.5 px-3 py-1.5 rounded-xl bg-lavender/35 hover:bg-lavender/60 text-lavenderDeep font-bold text-xs border border-lavender">
-            <span id="mode-switch-label">👩‍🏫 Chế độ Giáo viên</span>
+            <span id="mode-switch-label">👩‍🏫 Giáo viên</span>
           </button>
 
           <!-- Sound Toggle -->
@@ -365,9 +454,9 @@
           </button>
 
           <!-- User Pill & Logout -->
-          <div class="hidden sm:flex items-center gap-2 pl-2 pr-1.5 py-1 rounded-2xl bg-creamSoft border border-lavender/40">
+          <div class="hidden sm:flex items-center gap-2 pl-2 pr-2 py-1 rounded-2xl bg-creamSoft border border-lavender/40">
             <div id="header-avatar" class="w-7 h-7 rounded-xl bg-gradient-to-br from-blushDeep to-lavenderDeep text-white font-bold text-xs flex items-center justify-center">A</div>
-            <span id="header-username" class="text-xs font-bold text-ink max-w-[110px] truncate">User</span>
+            <span id="header-username" class="text-xs font-bold text-ink max-w-[100px] truncate">User</span>
           </div>
           <button onclick="handleLogout()" title="Đăng xuất" class="px-2.5 sm:px-3 py-2 rounded-xl bg-blush/35 hover:bg-blush/65 text-blushDeep font-bold text-xs flex items-center gap-1">
             <i class="fa-solid fa-right-from-bracket"></i>
@@ -1442,9 +1531,521 @@
 
     const DEFAULT_IELTS_TESTS = [
       {
+        id: 'vol8-test3',
+        title: 'IELTS Vol 8 — Reading Test 3',
+        subtitle: 'Full Academic Reading • 3 Passages',
+        category: 'full',
+        level: 'Band 6.5 – 8.0',
+        timeMinutes: 60,
+        totalQuestions: 40,
+        passages: [
+          {
+            id: 'p1',
+            label: 'Passage 1',
+            title: 'The History of the Chicken',
+            subtitle: 'The story begins 10,000 years ago in a jungle in Asia and ends today in kitchens all over the world',
+            paragraphs: [
+              { id: 'v8t3p1-1', text: 'Chicken is the universal food of our era, crossing cultural boundaries with ease. <span data-ev="q1">With its mild taste and uniform texture, chicken presents a blank canvas for the national flavours of almost any cuisine.</span> However, until the introduction of large-scale industrial production in the 20th century, the economic and nutritional contribution of chickens was small. Chickens were considered as domestic birds that were useful to humanity, but unlike other animals such as the horse or the ox, they did little to change the course of history. Nonetheless, the chicken has inspired contributions to culture, art, cuisine, science and religion over the millennia. Chickens were, and still are, a sacred animal in some cultures. The hen is a worldwide symbol of nurturing and fertility. The rooster is a universal sign of masculinity.' },
+              { id: 'v8t3p1-2', text: 'The domesticated chicken has a complicated family tree, stretching back 10,000 years. Recent DNA testing has shown that the chicken\'s wild ancestor is the red junglefowl. The bird\'s resemblance to modern chickens is seen in the red feathers on top of its head, the red flesh around its mouth, and its distinctive call in the morning. The females of this breed protect their eggs in the same way modern-day chickens do, and they make the same clucking sounds. In its habitat, which stretches from north-eastern India to the Philippines, the red junglefowl looks on the forest floor for insects, seeds and fruit, and flies up to nest in the trees at night. That\'s about as much flying as it can manage, a trait that made it relatively easy for humans to capture and domesticate it. <span data-ev="q3">But the red junglefowl is not the sole ancestor of the modern chicken. Scientists have identified three closely related species that might have bred with the red junglefowl.</span> Precisely how much genetic material these other birds contributed to the DNA of domesticated chickens is unknown. <span data-ev="q4">However, recent research suggests that modern chickens inherited at least one trait, their yellow skin, from the grey junglefowl of southern India.</span>' },
+              { id: 'v8t3p1-3', text: 'Once chickens were domesticated, cultural contacts, trade, migration and territorial conquest resulted in their introduction to different regions around the world over several thousand years. <span data-ev="q8">Chickens arrived in Egypt in around 1750 BC, as fighting birds and additions to zoos.</span> <span data-ev="q9">Drawings of the birds decorated royal tombs, which contained the treasures that the kings and queens would take to the afterlife.</span> Yet it would be another 100 years before the bird became popular among ordinary Egyptians.' },
+              { id: 'v8t3p1-4', text: '<span data-ev="q10">It was in that era that Egyptians mastered the technique of artificial incubation, which freed hens to lay more eggs.</span> This was not easy. Most chicken eggs will hatch in three weeks, but only if the temperature remains at around 38 degrees Celsius. <span data-ev="q11">The eggs must also be turned three to five times a day, and the humidity must remain stable at about 55 percent, otherwise physical deformities can result, or the eggs won\'t hatch.</span> <span data-ev="q12">The Egyptians constructed vast complexes of large rooms, which were essentially ovens, and these were connected to a series of corridors and vents that allowed attendants to regulate the heat from fires.</span> The egg attendants kept their methods a secret from outsiders for centuries.' },
+              { id: 'v8t3p1-5', text: 'Around the Mediterranean, archaeologists have uncovered chicken bones from about 800 BC. Chickens were a delicacy among the Romans, whose culinary innovations included the omelette, and the practice of stuffing birds for cooking. European farmers began developing methods to fatten the birds, such as feeding them bread which had been soaked in wine. <span data-ev="q5">But the chicken\'s status in Europe appears to have diminished with the collapse of Rome. In the period after the fall of the Roman Empire, chicken farms vanished and the birds returned to the size they had been 1,000 years earlier.</span>' },
+              { id: 'v8t3p1-6', text: 'Well into the 20th century chickens, although valued as a source of eggs, played a relatively minor role in diet and the economy. Long after cattle had entered the industrial age of centralized and mechanized large-scale production, chicken production was still a small-scale, local enterprise. The breakthrough that made today\'s huge bird farms was the inclusion of antibiotics, along with a mixture of different vitamins, in the food chickens ate. <span data-ev="q13">This allowed chickens to be raised indoors and be protected from cold temperatures and heavy rain as well as predators.</span> This factory farming represents the chicken\'s final step in its transformation into a big protein-producing business.' },
+              { id: 'v8t3p1-7', text: 'Factory farms turning out an increasing amount of chicken have resulted in an increasing demand. Modern chickens are cogs in a system designed to convert grain into protein with staggering efficiency. It takes less than 1 kilogram of feed to produce 400 grams of chicken. By comparison, around 3 kilograms of feed are required to produce 400 grams of beef. A day-old chick can be turned into a 2 kilogram bird in six weeks - half the time it took two generations ago.' },
+              { id: 'v8t3p1-8', text: 'Chickens also make wonderful pets, as breeders will tell you. They are as colourful as tropical fish but more affectionate, as cute as guinea pigs and better at catching mice than cats. <span data-ev="q7">In the USA, exotic and heritage breeds of chicken are being sold for a considerable sum of money as the fashion for keeping chickens in backyards becomes more popular.</span> All in all, the globe-spanning chicken is an epic story of evolutionary, agricultural and culinary success, outnumbering human beings on the planet by nearly three to one.' }
+            ],
+            questionGroups: [
+              {
+                title: 'Questions 1 - 7',
+                instruction: 'Choose TRUE if the statement agrees with the information given in the text, FALSE if it contradicts the information, or NOT GIVEN if there is no information on this.',
+                questions: [
+                  { id: 'q1', num: 1, type: 'tfng', prompt: 'Chicken is globally popular because it can be used for different styles of cooking.', answer: 'TRUE', explain: 'Đoạn 1: "presents a blank canvas for the national flavours of almost any cuisine".' },
+                  { id: 'q2', num: 2, type: 'tfng', prompt: 'Chickens have poor capacity for flight compared to junglefowl.', answer: 'NOT GIVEN', explain: 'Bài chỉ nêu khả năng bay hạn chế của gà rừng đỏ, không so sánh giữa gà nhà và gà rừng.' },
+                  { id: 'q3', num: 3, type: 'tfng', prompt: 'Scientists believe that the domestic chicken has more than one ancestor.', answer: 'TRUE', explain: 'Đoạn 2: "the red junglefowl is not the sole ancestor of the modern chicken".' },
+                  { id: 'q4', num: 4, type: 'tfng', prompt: 'A modern chicken has the same skin colour as the grey junglefowl.', answer: 'TRUE', explain: 'Đoạn 2: "inherited at least one trait, their yellow skin, from the grey junglefowl".' },
+                  { id: 'q5', num: 5, type: 'tfng', prompt: 'After the Roman Empire ended, chicken consumption in Europe declined.', answer: 'TRUE', explain: 'Đoạn 5: "status in Europe appears to have diminished... chicken farms vanished".' },
+                  { id: 'q6', num: 6, type: 'tfng', prompt: 'Some people criticise the methods involved in factory farming chickens.', answer: 'NOT GIVEN', explain: 'Bài đọc không đề cập ý kiến chỉ trích chăn nuôi công nghiệp.' },
+                  { id: 'q7', num: 7, type: 'tfng', prompt: 'In the USA, fewer people are keeping expensive breeds of chicken at home.', answer: 'FALSE', explain: 'Đoạn cuối nói ngược lại: trào lưu nuôi gà cảnh đắt tiền ở sân sau ngày càng phổ biến ("becomes more popular").' }
+                ]
+              },
+              {
+                title: 'Questions 8 - 13',
+                instruction: 'Complete the notes below. Write ONE WORD ONLY from the passage for each answer.',
+                questions: [
+                  { id: 'q8', num: 8, type: 'fill', prompt: 'Egypt: In 1750 BC the first chickens were seen in Egyptian ___ and used in fights.', answer: 'zoos', explain: 'Đoạn 3: "as fighting birds and additions to zoos".' },
+                  { id: 'q9', num: 9, type: 'fill', prompt: 'Pictures of chickens were used on the ___ of kings and queens.', answer: 'tombs', explain: 'Đoạn 3: "Drawings of the birds decorated royal tombs".' },
+                  { id: 'q10', num: 10, type: 'fill', prompt: 'Egyptians developed a method of egg ___ that didn\'t involve hens.', answer: 'incubation', explain: 'Đoạn 4: "mastered the technique of artificial incubation".' },
+                  { id: 'q11', num: 11, type: 'fill', prompt: 'For eggs to hatch, heat and ___ levels had to stay the same.', answer: 'humidity', explain: 'Đoạn 4: "the humidity must remain stable at about 55 percent".' },
+                  { id: 'q12', num: 12, type: 'fill', prompt: 'The eggs were hatched in rooms that functioned as ___.', answer: 'ovens', explain: 'Đoạn 4: "large rooms, which were essentially ovens".' },
+                  { id: 'q13', num: 13, type: 'fill', prompt: '20th-century farming: Chickens were kept inside, safe from bad weather and ___.', answer: 'predators', explain: 'Đoạn 6: "protected from cold temperatures and heavy rain as well as predators".' }
+                ]
+              }
+            ]
+          },
+          {
+            id: 'p2',
+            label: 'Passage 2',
+            title: 'A Study of Introvert and Extrovert Characters',
+            subtitle: 'Professor Brian Little and Sanna Balsari-Palsule examine "free traits" in daily life and the workplace',
+            paragraphs: [
+              { id: 'v8t3p2-1', label: 'A', text: '<span data-ev="q14">We are often labelled as introverts or extroverts, and humans do seem to have biological propensities to behave in certain ways; some of us are naturally more talkative and sociable while others prefer more time alone.</span> But, according to Canadian-born research psychologist Professor Brian Little, our traits are by no means fixed. <span data-ev="q21">In his book Me, Myself and Us, Little suggests that we are often able to override our biological make-up through the adoption of what he calls "free-traits", which allow us to behave in a manner which contrasts with our natural selves. According to Little, we adopt these free-traits only when we need them, in order to meet the demands of different situations and reach targets and goals that are important to us - our "personal projects".</span> These projects might be big (such as career ambitions) or small (like cleaning the car) and pursuing them shapes our day-to-day behavior and our relationships with friends, family and workmates.' },
+              { id: 'v8t3p2-2', label: 'B', text: '<span data-ev="q15">Little recommends that we might usefully think of ourselves as amateur scientists. We are continually exploring and testing the world around us to discover what works and what doesn\'t.</span> We do things, say things, and then we observe the reactions and unconsciously store the results. We apply the knowledge gained from our "experiments" to the advancement of our personal projects. Sometimes our personal project pursuit requires us to engage in free traits; at other times, we can just be ourselves. Little proposes that the successful pursuit of personal projects which are meaningful, manageable, supported by others and generate positive feelings can greatly impact our happiness and the quality of our lives.' },
+              { id: 'v8t3p2-3', label: 'C', text: '<span data-ev="q16">Professor Little and one of his graduate students, Sanna Balsari-Palsule, have looked into the experiences of employees in a range of organisations. The reason for basing the research on this environment, as Balsari-Palsule explains, is that "in an ideal world, one\'s job would fit one\'s traits perfectly, but that\'s very rarely the case."</span> As so much can hinge on how we behave with others while at work, I wanted to discover what happens when people push the limits of their ability to act out of character. Do employees experience detriments in their well-being or work performance and does this increase their chances of burnout?' },
+              { id: 'v8t3p2-4', label: 'D', text: 'Their findings suggest that extroverts initially experience advantages over introverts at work, in terms of getting noticed and promoted more rapidly. However, when introvert employees higher up in the organisation act out of character and take on extrovert traits, they have equal performance ratings to those extroverts, and do not report any negative effects of this use of free traits. <span data-ev="q17">Balsari-Palsule offers an explanation: introvert employees make frequent use of "restorative resources". These are spaces designed to allow employees to read quietly or simply relax in order to recover their equilibrium after a strenuous session of acting out of character that would otherwise leave them feeling drained.</span> However, if the same employees were expected to act out of character for more prolonged periods, without the chance to recover, the benefits could quickly turn into costs.' },
+              { id: 'v8t3p2-5', label: 'E', text: '<span data-ev="q18">In the same study, however, extroverts report strikingly different, and much less rewarding, experiences of acting out of character. It appears that more outwardly confident personality types find it extremely hard—and stressful—to rein back their personalities and act as if they were introverted.</span> We found this difference was most common among younger employees. It may be that introverts are generally so used to acting extrovertly in situations outside of the workplace that it becomes a relatively easy force of habit, particularly in Western cultures where extroversion is often highly valued. On the other hand, extrovert employees at the beginning of their careers are much less used to being isolated in an office for long periods of time, so may feel like caged animals, needing to feed off the energy of others in order to thrive, says Balsari-Palsule.' },
+              { id: 'v8t3p2-6', label: 'F', text: '<span data-ev="q19">In the second stage of research, Balsari-Palsule is looking into the idiosyncrasies of people\'s work projects and how the work environment plays a vital role in supporting or, in some cases, constraining them.</span> <span data-ev="q23">For example, highly competitive environments, which place demands on employees to conform to certain types of behaviour, may leave little time for employees to pursue projects which are important to them on a personal level.</span> This could eventually be detrimental to their well-being. She expects that a closer look at the influences of different factors in the work environment, in conjunction with how people behave, will shed more light on what acting out of character may lead to.' },
+              { id: 'v8t3p2-7', label: 'G', text: '<span data-ev="q24">The implications of Little and Balsari-Palsule\'s research are numerous and need to be taken into account by businesses.</span> <span data-ev="q20">Balsari-Palsule suggests that it would serve companies well not to dismiss the costs of free-trait acting.</span> She points out that compromised psychological and physical well-being can quickly result in more frequent occurrences of absenteeism. <span data-ev="q25">She also believes that management should rely less on handing out personality surveys that pigeonhole employees into introvert and extrovert categories.</span> Instead, organisations should adopt policies and build work environments that are supportive of free-trait expression, and also provide the spaces for people to be themselves. <span data-ev="q26">Furthermore, making these changes is also likely to lead to increases in productivity in the long run.</span>' }
+            ],
+            questionGroups: [
+              {
+                title: 'Questions 14 - 20',
+                instruction: 'Choose the correct heading (i–viii) for each paragraph A–G.',
+                boxTitle: 'List of Headings',
+                boxOptions: [
+                  'i. How company culture can have a negative impact',
+                  'ii. Recommendations for employers',
+                  'iii. The pressure of restraining an outgoing nature',
+                  'iv. Why researchers decided to focus on the workplace',
+                  'v. How does personality influence your choice of career?',
+                  'vi. Examples of various contexts in which we might need to act out of character',
+                  'vii. How workplace facilities aid the success of one personality type',
+                  'viii. Learning by trial and error'
+                ],
+                questions: [
+                  { id: 'q14', num: 14, type: 'match', options: ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii'], prompt: 'Paragraph A', answer: 'vi', explain: 'Đoạn A đưa ví dụ các tình huống cá nhân và công việc cần dùng free-traits.' },
+                  { id: 'q15', num: 15, type: 'match', options: ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii'], prompt: 'Paragraph B', answer: 'viii', explain: 'Đoạn B ví con người như nhà khoa học nghiệp dư liên tục thử nghiệm ("discover what works and what doesn\'t").' },
+                  { id: 'q16', num: 16, type: 'match', options: ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii'], prompt: 'Paragraph C', answer: 'iv', explain: 'Đoạn C giải thích lý do nhóm nghiên cứu chọn môi trường công sở.' },
+                  { id: 'q17', num: 17, type: 'match', options: ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii'], prompt: 'Paragraph D', answer: 'vii', explain: 'Đoạn D nêu vai trò của không gian nghỉ ngơi ("restorative resources") giúp người hướng nội thành công.' },
+                  { id: 'q18', num: 18, type: 'match', options: ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii'], prompt: 'Paragraph E', answer: 'iii', explain: 'Đoạn E nói về áp lực của người hướng ngoại khi phải kìm nén bản tính.' },
+                  { id: 'q19', num: 19, type: 'match', options: ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii'], prompt: 'Paragraph F', answer: 'i', explain: 'Đoạn F phân tích văn hóa công ty quá cạnh tranh gây hại đến hạnh phúc cá nhân.' },
+                  { id: 'q20', num: 20, type: 'match', options: ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii'], prompt: 'Paragraph G', answer: 'ii', explain: 'Đoạn G đưa ra khuyến nghị cụ thể cho các nhà tuyển dụng/doanh nghiệp.' }
+                ]
+              },
+              {
+                title: 'Questions 21 - 22',
+                instruction: 'Choose TWO letters, A–E. Which TWO statements about free traits are made by Professor Brian Little in Paragraph A?',
+                questions: [
+                  {
+                    id: 'q21', num: '21-22', points: 2, type: 'multi', maxSelect: 2,
+                    prompt: 'Select TWO correct statements:',
+                    options: [
+                      'A. They can affect the degree to which people are content with what they have.',
+                      'B. They are not used by people all the time.',
+                      'C. They influence people\'s choice of profession.',
+                      'D. They are useful in the pursuit of objectives assigned by others.',
+                      'E. They enable people to act in ways which are not typical for them.'
+                    ],
+                    answer: ['B', 'E'],
+                    explain: 'Đoạn A: "adopt these free-traits only when we need them" (B) và "behave in a manner which contrasts with our natural selves" (E).'
+                  }
+                ]
+              },
+              {
+                title: 'Questions 23 - 26',
+                instruction: 'Complete the sentences below. Write ONE WORD ONLY from the passage for each answer.',
+                questions: [
+                  { id: 'q23', num: 23, type: 'fill', prompt: 'Balsari-Palsule will explore her theory that very ___ workplaces prevent employees from completing projects of personal importance.', answer: 'competitive', explain: 'Đoạn F: "highly competitive environments".' },
+                  { id: 'q24', num: 24, type: 'fill', prompt: 'The research done by Little and Balsari-Palsule has many ___ for businesses.', answer: 'implications', explain: 'Đoạn G: "The implications of Little and Balsari-Palsule\'s research are numerous".' },
+                  { id: 'q25', num: 25, type: 'fill', prompt: 'Balsari-Palsule thinks that managers depend too much on ___ aimed at determining personality types.', answer: 'surveys', explain: 'Đoạn G: "rely less on handing out personality surveys".' },
+                  { id: 'q26', num: 26, type: 'fill', prompt: 'Relieving the stress caused by free-trait acting could boost a company\'s ___ over time.', answer: 'productivity', explain: 'Đoạn G: "lead to increases in productivity in the long run".' }
+                ]
+              }
+            ]
+          },
+          {
+            id: 'p3',
+            label: 'Passage 3',
+            title: 'Seeing the Colour of Sounds, Hearing the Colour of Numbers',
+            subtitle: 'When the senses mix together — exploring synesthesia',
+            paragraphs: [
+              { id: 'v8t3p3-1', label: 'A', text: 'What is the colour of five? What is the sound of blue? To most of us such questions are either meaningless or suitable only for poetry. But for some people these are questions to which very precise answers can be given. Five, for example, for some people is green, while others say the sound of a guitar is like someone blowing on their ankles. <span data-ev="q33">People who "see" colour in numbers or letters of the alphabet and "feel" sensation in sound have synesthesia—meaning literally "joined sensation"—an extraordinary condition that causes certain senses to "leak" into one another.</span>' },
+              { id: 'v8t3p3-2', label: 'B', text: 'People whose senses behave in this way are called "synesthetes". Some synesthetes take pleasure in it. "To me it\'s like other people see the world in black and white," says one, who sees every letter, number, sound and pain in colour. <span data-ev="q35">Others learn to keep it a secret for fear of people laughing at them.</span> But to neurologists investigating the brain it is of great interest. <span data-ev="q30">"When scientists study normal perception," says Daniel Smilek of the University of Waterloo in Ontario, Canada, "there are lots of things we don\'t question because most of us perceive in the same way. Synesthesia, because it\'s abnormal, can give us new insights into normal perception."</span>' },
+              { id: 'v8t3p3-3', label: 'C', text: '<span data-ev="q29">Seventeenth-century English philosopher John Locke was the first westerner to describe synesthesia. He wrote about a man who experienced bright red as the sound of the trumpet.</span> Later, <span data-ev="q36">the condition excited the imagination of nineteenth-century European painters, such as the non-synesthete Wassily Kandinsky, who believed synesthetes were like good, much-played violins, which vibrate in all their parts and fibres.</span> But it proved impossible to research and people lost interest. Recently, however, advances in brain imaging have sparked renewed interest.' },
+              { id: 'v8t3p3-4', label: 'D', text: '<span data-ev="q37">Early claims that the multi-sensory experiences of synesthesia were linked with the hallucinations of mental illness have long been disproved.</span> Until 1993, many researchers dismissed it as another name for a vivid imagination, <span data-ev="q28">but then an experiment by Simon Baron-Cohen of Cambridge University in the UK showed that synesthetes who, when tested, had linked particular colours or shapes to letters, gave the same answers in 92 per cent of instances when tested again a week later.</span> Non-synesthetes, given similar examples to imagine, returned the same answers in only 37 per cent of instances.' },
+              { id: 'v8t3p3-5', label: 'E', text: 'Although there is some overlap between synesthetes as to what colour is linked to what—56 per cent see the letter "o" as white—most of the responses are individual. There are 30 possible sensory combinations, but links between sounds and colours are the most common. <span data-ev="q38">Women are between two and eight times more likely than men to have the condition.</span>' },
+              { id: 'v8t3p3-6', label: 'F', text: 'As yet there is no explanation for any of this, but small pieces of the jigsaw are emerging. <span data-ev="q27"><span data-ev="q31">A brain scanning experiment by Baron-Cohen in 1995 found that when synesthetes were listening to words, areas of the brain lit up that are normally only active in response to vision and colour.</span></span> <span data-ev="q34"><span data-ev="q40">From this comes the notion that we may all have synesthesia at birth, when many parts of the brain are linked, but, as we develop, connections are pruned, so our senses become separated and the synesthetic mechanism is no longer intact. Somehow, synesthetes have kept their synaptic connections intact. It\'s an idea that has been challenged, however, on the grounds that if you give people certain drugs they will have synesthetic experiences, which suggests the mechanism is intact in adults but repressed.</span></span>' },
+              { id: 'v8t3p3-7', label: 'G', text: 'There are many more unanswered questions about synesthesia. For example, is the synesthete\'s colour response to a number five triggered by actually seeing the number five written on a page, or does the synesthete "see" the colour just by thinking of the number five? The neurologist Vilyanur Ramachandran came up with a test for synesthesia which seemed to suggest it was the sight of the number that was important. He asked people to look at a page made up of specially drawn twos and fives that were a mirror image of each other. To most people the numbers just looked like a jumble without order, but to synesthetes the patterns made by the twos were very obvious as a different colour from the fives.' },
+              { id: 'v8t3p3-8', label: 'H', text: 'However, Smilek subsequently came up with evidence that what really matters is the idea of a number rather than the sight of it on a page. He asked a synesthete to do some simple mental arithmetic while looking at different coloured papers. When the colour of the paper clashed with the colour of the answer, the subject\'s response was slower than when the colours were the same. "It\'s the concept of a number that\'s coloured," says Smilek.' },
+              { id: 'v8t3p3-9', label: 'I', text: 'So which is it? At present, we don\'t know, but in the future neurologists may be able to explain what\'s going on in the brains of people like <span data-ev="q32">the novelist Nabokov, who perceived the English "a" as dark brown and the French "e" as black.</span>' }
+            ],
+            questionGroups: [
+              {
+                title: 'Questions 27 - 30',
+                instruction: 'Match each finding with the correct academic, A–D. You may use any letter more than once.',
+                boxTitle: 'List of People',
+                boxOptions: ['A. Daniel Smilek', 'B. John Locke', 'C. Simon Baron-Cohen', 'D. Vilyanur Ramachandran'],
+                questions: [
+                  { id: 'q27', num: 27, type: 'match', options: ['A', 'B', 'C', 'D'], prompt: 'For synesthetes, hearing the names of things affects the brain in the same way that looking at things does.', answer: 'C', explain: 'Đoạn F: thí nghiệm quét não năm 1995 của Baron-Cohen.' },
+                  { id: 'q28', num: 28, type: 'match', options: ['A', 'B', 'C', 'D'], prompt: 'Synesthetes are consistent in their association of a certain colour with a certain written symbol.', answer: 'C', explain: 'Đoạn D: thí nghiệm của Simon Baron-Cohen (92% nhất quán sau 1 tuần).' },
+                  { id: 'q29', num: 29, type: 'match', options: ['A', 'B', 'C', 'D'], prompt: 'One synesthete heard a particular musical instrument when he saw a certain colour.', answer: 'B', explain: 'Đoạn C: John Locke viết về người cảm nhận màu đỏ tươi như tiếng kèn trumpet.' },
+                  { id: 'q30', num: 30, type: 'match', options: ['A', 'B', 'C', 'D'], prompt: 'Studying synesthesia can give fresh perspectives on how the senses usually work.', answer: 'A', explain: 'Đoạn B: Daniel Smilek nói synesthesia mang lại góc nhìn mới về nhận thức bình thường.' }
+                ]
+              },
+              {
+                title: 'Questions 31 - 35',
+                instruction: 'Which paragraph (A–I) contains the following information? You may use any letter more than once.',
+                questions: [
+                  { id: 'q31', num: 31, type: 'match', options: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'], prompt: 'An investigation into synesthesia using modern medical technology', answer: 'F', explain: 'Đoạn F: thí nghiệm quét não (brain scanning experiment).' },
+                  { id: 'q32', num: 32, type: 'match', options: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'], prompt: 'A mention of a writer who was a synesthete', answer: 'I', explain: 'Đoạn I nhắc đến tiểu thuyết gia Nabokov.' },
+                  { id: 'q33', num: 33, type: 'match', options: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'], prompt: 'A definition of synesthesia', answer: 'A', explain: 'Đoạn A định nghĩa nghĩa đen của synesthesia là "joined sensation".' },
+                  { id: 'q34', num: 34, type: 'match', options: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'], prompt: 'Two different explanations of why synesthesia is uncommon in adults', answer: 'F', explain: 'Đoạn F đưa 2 giả thuyết: các kết nối bị cắt tỉa (pruned) hoặc vẫn còn nhưng bị ức chế (repressed).' },
+                  { id: 'q35', num: 35, type: 'match', options: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'], prompt: 'A reason why some synesthetes do not tell people about their experiences', answer: 'B', explain: 'Đoạn B: giữ bí mật vì sợ bị người khác cười nhạo.' }
+                ]
+              },
+              {
+                title: 'Questions 36 - 40',
+                instruction: 'Choose TRUE, FALSE, or NOT GIVEN.',
+                questions: [
+                  { id: 'q36', num: 36, type: 'tfng', prompt: 'The painter Kandinsky admired synesthetes.', answer: 'TRUE', explain: 'Đoạn C: Kandinsky ví họ như những cây đàn violin tuyệt hảo.' },
+                  { id: 'q37', num: 37, type: 'tfng', prompt: 'It is no longer believed that synesthesia is associated with mental illness.', answer: 'TRUE', explain: 'Đoạn D: giả thuyết liên quan bệnh tâm thần đã bị bác bỏ từ lâu ("have long been disproved").' },
+                  { id: 'q38', num: 38, type: 'tfng', prompt: 'Equal numbers of men and women have synesthesia.', answer: 'FALSE', explain: 'Đoạn E: phụ nữ có tỷ lệ cao gấp 2 đến 8 lần nam giới.' },
+                  { id: 'q39', num: 39, type: 'tfng', prompt: 'Synesthetes have greater powers of logic than people with normal perception.', answer: 'NOT GIVEN', explain: 'Bài không so sánh năng lực tư duy logic.' },
+                  { id: 'q40', num: 40, type: 'tfng', prompt: 'It is possible that we are all born with synesthesia.', answer: 'TRUE', explain: 'Đoạn F: "we may all have synesthesia at birth".' }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        id: 'vol8-test9',
+        title: 'IELTS Vol 8 — Reading Test 9',
+        subtitle: 'Full Academic Reading • 3 Passages (Kèm giải thích chi tiết)',
+        category: 'full',
+        level: 'Band 6.5 – 8.0',
+        timeMinutes: 60,
+        totalQuestions: 40,
+        passages: [
+          {
+            id: 'p1',
+            label: 'Passage 1',
+            title: 'Ahead of Its Time',
+            subtitle: 'A chance discovery in New Zealand has challenged the country\'s recorded history',
+            paragraphs: [
+              { id: 'v8t9p1-1', text: 'One October afternoon, a young New Zealander, Sam Tobin, called his dogs and went for a walk down to the nearby Ruamahanga River. Having been very high for days, the river had at last fallen, and Tobin was eager to see what changes the floods had brought. <span data-ev="q1">The family farm borders the river and a four-metre-high flood bank testifies to its natural tendency to flood.</span>' },
+              { id: 'v8t9p1-2', text: '<span data-ev="q2">Tobin stepped out onto a broad shoulder of river sand, where he noticed what he initially took to be a whitish rock, lit by the sun.</span> Then, getting closer, he realised it was a bone. Such a thing was not uncommon in these parts—he had often come across bone fragments, or even whole skeletons, of cows and sheep. But as he scraped aside the stones he realised it was a human bone, something quite new in his experience. <span data-ev="q3">As he picked it up, he saw it was a skull, discoloured with age.</span>' },
+              { id: 'v8t9p1-3', text: '<span data-ev="q4">Tobin replaced the skull and hurried home to tell his mother what the river had delivered to their doorstep.</span> It would prove to be a spectacular find, setting in motion an investigation by some of the country\'s most respected specialists, and ultimately challenging our most firmly held assertions about the human settlement of New Zealand.' },
+              { id: 'v8t9p1-4', text: '<span data-ev="q5">The police were immediately called, but despite a thorough search could find nothing that might shed light on the identity of the Ruamahanga skull, or the circumstances of its sudden appearance.</span> The skull was then taken north to be examined by forensic pathologist Dr Ferris, at Auckland Hospital. Despite being hampered by its damaged and incomplete condition, Dr Ferris determined that the skull was that of a female. <span data-ev="q6">He then consulted with a colleague, Dr Koelmeyer, who believed that the deterioration of the bone placed the time of death "before living memory" and, most significantly as it would turn out, the skull appeared to be European in origin.</span>' },
+              { id: 'v8t9p1-5', text: '<span data-ev="q7">Wellington-based forensic anthropologist Dr Watt also examined the skull, and suggested it belonged to a 40–45 year-old. He believed that it could be the remains of an old farm burial, but was not certain, and proposed the use of radiocarbon dating to make sure it wasn\'t a recent death.</span> <span data-ev="q8">As a result, the Institute of Geological and Nuclear Sciences (GNS) in Lower Hutt was contacted, and provided with a sample of bone that had originated in the top of the skull.</span> In a little over three weeks the seemingly astonishing results from the GNS laboratory came back. <span data-ev="q9">Cutting through the bewildering complexity of the scientific analysis was a single line reading: conventional radiocarbon age approximately 296 years.</span> This was staggering, for the skull was about 200 years older than Dr Koelmeyer had believed.' },
+              { id: 'v8t9p1-6', text: 'Of course, a skull of this age wasn\'t particularly unusual in New Zealand. The Maori people have been living in the country for at least 800 years and scientists frequently come across human remains of considerable age. <span data-ev="q10">The fascinating question, however, was how a skull of this race, let alone this gender, had reached these remote islands in the South Pacific at such a time,</span> long before the arrival of the explorer Captain Cook in 1769, and perhaps even before the very first European landfall—the fleeting visit of the Dutch explorer Tasman in 1642—neither of whom had women among their crews.' },
+              { id: 'v8t9p1-7', text: 'The first known European women in the Pacific came with a doomed colonising venture which sailed from Peru in 1595 under the command of Spanish captain Mendana. <span data-ev="q11">However, it is unlikely the Ruamahanga skull originated from this expedition because no evidence of Mendana\'s ships has ever been found in New Zealand, while a team of archaeologists working in the Solomon Islands in 1970 did discover the remains of European vessels dating from the 16th century.</span>' },
+              { id: 'v8t9p1-8', text: '<span data-ev="q12">Two centuries were to pass before the first recorded European females arrived in New Zealand, both having escaped from prison in Australia.</span> Kathleen Hagerty and Charlotte Edgar are known to have reached the country in 1806. How then do we account for the Ruamahanga skull, which appears to be about 100 years older than that? <span data-ev="q13">It is impossible to say with certainty, but the most likely explanation is that a Spanish or Portuguese trading-ship was washed onto these wild shores as a result of a shipwreck and a woman got ashore.</span> Implausible, perhaps, but the Ruamahanga skull, today resting in the Wellington Museum, could be the kind of concrete evidence that demands such a drastic re-evaluation of history.' }
+            ],
+            questionGroups: [
+              {
+                title: 'Questions 1 - 4',
+                instruction: 'Choose TRUE, FALSE, or NOT GIVEN.',
+                questions: [
+                  { id: 'q1', num: 1, type: 'tfng', prompt: 'The Ruamahanga River often floods.', answer: 'TRUE', explain: 'Đoạn 1: bờ chắn lũ cao 4m cho thấy xu hướng tự nhiên dễ bị lũ ("natural tendency to flood").' },
+                  { id: 'q2', num: 2, type: 'tfng', prompt: 'When Tobin first found the object in the river, he mistook it for something else.', answer: 'TRUE', explain: 'Đoạn 2: ban đầu anh tưởng đó là một hòn đá màu trắng ("initially took to be a whitish rock").' },
+                  { id: 'q3', num: 3, type: 'tfng', prompt: 'Tobin could not decide what part of the body the bone came from.', answer: 'FALSE', explain: 'Đoạn 2: khi nhặt lên, anh thấy ngay đó là một hộp sọ ("saw it was a skull").' },
+                  { id: 'q4', num: 4, type: 'tfng', prompt: 'Tobin\'s mother was surprised that the skull caused debate among specialists.', answer: 'NOT GIVEN', explain: 'Bài không nhắc đến cảm xúc hay phản ứng của mẹ Tobin trước cuộc tranh luận của các chuyên gia.' }
+                ]
+              },
+              {
+                title: 'Questions 5 - 9',
+                instruction: 'Complete the flow-chart below. Write NO MORE THAN TWO WORDS AND/OR A NUMBER from the passage.',
+                questions: [
+                  { id: 'q5', num: 5, type: 'fill', prompt: 'The ___ were initially involved in trying to explain the presence of the skull.', answer: 'police', explain: 'Đoạn 4: "The police were immediately called".' },
+                  { id: 'q6', num: 6, type: 'fill', prompt: 'Dr Koelmeyer suggested it was a ___ skull.', answer: 'European', explain: 'Đoạn 4: "the skull appeared to be European in origin".' },
+                  { id: 'q7', num: 7, type: 'fill', prompt: 'Dr Watt recommended ___ to establish the skull\'s age.', answer: 'radiocarbon dating', accept: ['radiocarbon dating', 'radiocarbon'], explain: 'Đoạn 5: "proposed the use of radiocarbon dating".' },
+                  { id: 'q8', num: 8, type: 'fill', prompt: 'A bone ___ was sent to the GNS.', answer: 'sample', explain: 'Đoạn 5: "provided with a sample of bone".' },
+                  { id: 'q9', num: 9, type: 'fill', prompt: 'The age of the skull was about ___ years.', answer: '296', explain: 'Đoạn 5: "conventional radiocarbon age approximately 296 years".' }
+                ]
+              },
+              {
+                title: 'Questions 10 - 13',
+                instruction: 'Complete the notes below. Write ONE WORD ONLY from the passage for each answer.',
+                questions: [
+                  { id: 'q10', num: 10, type: 'fill', prompt: 'Ruamahanga skull surprising because of its: age, ___, and gender.', answer: 'race', explain: 'Đoạn 6: "how a skull of this race, let alone this gender".' },
+                  { id: 'q11', num: 11, type: 'fill', prompt: 'Evidence of the Mendana expedition was found elsewhere by ___.', answer: 'archaeologists', accept: ['archaeologists', 'archaeologist'], explain: 'Đoạn 7: "a team of archaeologists working in the Solomon Islands".' },
+                  { id: 'q12', num: 12, type: 'fill', prompt: 'Hagerty and Edgar arrived in 1806 from ___ where they had been imprisoned.', answer: 'Australia', explain: 'Đoạn 8: "having escaped from prison in Australia".' },
+                  { id: 'q13', num: 13, type: 'fill', prompt: 'Ruamahanga skull may have reached NZ in 17th century after a ___.', answer: 'shipwreck', explain: 'Đoạn 8: "washed onto these wild shores as a result of a shipwreck".' }
+                ]
+              }
+            ]
+          },
+          {
+            id: 'p2',
+            label: 'Passage 2',
+            title: 'Removing Unwanted Noise',
+            subtitle: 'Machine learning algorithms designed to isolate speech from background noise',
+            paragraphs: [
+              { id: 'v8t9p2-1', label: '1', text: '<span data-ev="q14">A noisy restaurant, a busy road, or a windy day are all situations that can be intensely frustrating for the hearing impaired when trying to understand what other people are saying. Some 10 million people in the UK suffer from hearing difficulties and, helpful as hearing aids are, those who wear them often complain that background noise continues to interfere with their understanding.</span> But what if hearing aid wearers could choose to filter out all the troublesome sounds and focus just on the voices they want to hear? Engineer Dr Richard Turner believes that this is fast becoming a possibility. He is developing a system that identifies the distracting noise and "rubs it out". "The poor performance in noise of current hearing devices is a major reason why six million people in the UK who would benefit from hearing aids do not use them," he said.' },
+              { id: 'v8t9p2-2', label: '2', text: 'The solution lies in the statistics of sound, as Turner explained: "Many interfering noises are immediately recognisable. Raindrops patter on a surface, a fire crackles, talkers babble at a party and the wind howls. <span data-ev="q20">No two rain sounds are identical because the precise arrangement of falling water droplets is never repeated. Nonetheless, there must be statistical similarities in the sounds of these raindrops compared with, say, the crackle of a fire.</span>" <span data-ev="q15"><span data-ev="q21">Turner and his colleagues have analysed this process mathematically and then developed algorithms that mimic what the brain is doing.</span></span> <span data-ev="q22">The mathematical system that they have developed is capable of being "trained"—a process that uses new methods from the field of machine learning—so that it can recognise new sounds. "Rather surprisingly, it seems that a relatively small set of statistics is sufficient to describe a large number of sounds," he says.</span> <span data-ev="q23">Crucially, the system that Turner and his team have come up with is capable of telling the difference between speech and other types of sound.</span>' },
+              { id: 'v8t9p2-3', label: '3', text: '"What we can now do is to erase background noise and pass these cleaned-up sounds to a listener to improve their perception in difficult surroundings," said Turner. <span data-ev="q16"><span data-ev="q24">The idea is that future devices will have several different modes in which they can operate. These might include a mode for travelling in a car or on a train, a mode for places like a noisy party or a busy restaurant, a mode that can be used outdoors in windy weather, and so on. The device might intelligently select an appropriate mode based on the characteristics of the incoming sound.</span></span>' },
+              { id: 'v8t9p2-4', label: '4', text: '"In a sense we are developing the technology to underpin intelligent hearing devices," said Turner. An additional possibility would be for users to override the selection made by the device and select a processing mode based upon what sorts of noise they wish to erase. <span data-ev="q17">Turner anticipates that his team will need two more years of simulating the effect of modifications that clean up sound before they start to work with device specialists.</span> "If these preliminary tests go well, then we\'ll be looking to work with hearing device companies to try to adapt their processing in order to incorporate these machine learning techniques."' },
+              { id: 'v8t9p2-5', label: '5', text: '<span data-ev="q18">Tinnitus sufferers, who are plagued by a constant ringing in their ears, could also benefit from the technology.</span> <span data-ev="q25">At present, people with tinnitus sometimes use environmental sound generators as a distraction from the ringing in their ears. But such generators offer only a limited selection of sounds—a gently flowing stream, waves lapping on the seashore, or leaves rustling.</span> With the new technology, individual patients could select the best sound to distract them from their tinnitus.' },
+              { id: 'v8t9p2-6', label: '6', text: '<span data-ev="q19">The technology not only holds promise for helping the hearing impaired, but it also has the potential to improve phone calls—anyone who has ever tried to hold a conversation with someone phoning from a crowded room will recognise the possible benefits of such a facility. Systems that can deal with unwanted audio content would also be welcomed by the increasing numbers of people using video-sharing websites.</span> <span data-ev="q26">For example, a video containing a conversation that takes place by a busy roadside on a windy day could be made more intelligible by isolating the speech from the noises—users could even be offered the chance to de-noise their video during the upload process.</span>' }
+            ],
+            questionGroups: [
+              {
+                title: 'Questions 14 - 19',
+                instruction: 'Choose the correct heading (i–ix) for each section 1–6.',
+                boxTitle: 'List of Headings',
+                boxOptions: [
+                  'i. How hearing loss may be caused by certain types of sounds',
+                  'ii. Uses for Turner\'s research in media and communications',
+                  'iii. Creating a model for the classification of sounds',
+                  'iv. Potential developments that still require further research',
+                  'v. A drawback in the help currently available to those with hearing problems',
+                  'vi. Providing the hearing-impaired with training in new technology',
+                  'vii. A more effective way to take attention away from a hearing problem',
+                  'viii. Analysing the sounds produced in the process of speaking',
+                  'ix. The possibility of a hearing aid that can adjust itself to different environments'
+                ],
+                questions: [
+                  { id: 'q14', num: 14, type: 'match', options: ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix'], prompt: 'Section 1', answer: 'v', explain: 'Đoạn 1 nêu hạn chế của máy trợ thính hiện tại trước tiếng ồn nền.' },
+                  { id: 'q15', num: 15, type: 'match', options: ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix'], prompt: 'Section 2', answer: 'iii', explain: 'Đoạn 2 nói về mô hình thuật toán học máy giúp phân loại âm thanh.' },
+                  { id: 'q16', num: 16, type: 'match', options: ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix'], prompt: 'Section 3', answer: 'ix', explain: 'Đoạn 3 mô tả thiết bị tự chọn chế độ phù hợp với từng môi trường.' },
+                  { id: 'q17', num: 17, type: 'match', options: ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix'], prompt: 'Section 4', answer: 'iv', explain: 'Đoạn 4: nhóm cần thêm 2 năm mô phỏng thử nghiệm trước khi hợp tác sản xuất.' },
+                  { id: 'q18', num: 18, type: 'match', options: ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix'], prompt: 'Section 5', answer: 'vii', explain: 'Đoạn 5: cách hiệu quả hơn giúp bệnh nhân ù tai phân tán sự chú ý.' },
+                  { id: 'q19', num: 19, type: 'match', options: ['i', 'ii', 'iii', 'iv', 'v', 'vi', 'vii', 'viii', 'ix'], prompt: 'Section 6', answer: 'ii', explain: 'Đoạn 6: ứng dụng cho cuộc gọi điện thoại và web chia sẻ video.' }
+                ]
+              },
+              {
+                title: 'Questions 20 - 23',
+                instruction: 'Complete the summary below. Write NO MORE THAN TWO WORDS from the passage.',
+                questions: [
+                  { id: 'q20', num: 20, type: 'fill', prompt: 'Although sounds are never ___, Turner believes they do share some similarities.', answer: 'identical', explain: 'Đoạn 2: "No two rain sounds are identical".' },
+                  { id: 'q21', num: 21, type: 'fill', prompt: 'He and his colleagues have worked on a mathematical system using ___ which replicate how we hear sounds.', answer: 'algorithms', explain: 'Đoạn 2: "developed algorithms that mimic what the brain is doing".' },
+                  { id: 'q22', num: 22, type: 'fill', prompt: 'Many different sounds can be described using a limited number of ___.', answer: 'statistics', explain: 'Đoạn 2: "a relatively small set of statistics is sufficient".' },
+                  { id: 'q23', num: 23, type: 'fill', prompt: 'They have now developed a system that can distinguish ___ from other sounds.', answer: 'speech', explain: 'Đoạn 2: "telling the difference between speech and other types of sound".' }
+                ]
+              },
+              {
+                title: 'Questions 24 - 26',
+                instruction: 'Choose the correct letter, A, B, C or D.',
+                questions: [
+                  { id: 'q24', num: 24, type: 'mcq', prompt: 'Turner\'s team are now planning a new development involving a device which could', options: ['A. allow sound to be heard at a greater distance.', 'B. adapt itself to different kinds of background noise.', 'C. allow a user to remove all types of sound completely.', 'D. adapt itself to disorders involving other senses.'], answer: 'B', explain: 'Đoạn 3: thiết bị có nhiều chế độ và tự điều chỉnh theo tiếng ồn nền.' },
+                  { id: 'q25', num: 25, type: 'mcq', prompt: 'In the 5th section, a stream, waves and leaves are examples of the sounds that tinnitus sufferers', options: ['A. can currently use to help their condition.', 'B. might choose to use if they were available.', 'C. hear in their ears as a result of their condition.', 'D. find to be the most natural solutions to their problem.'], answer: 'A', explain: 'Đoạn 5: "At present... offer only a limited selection of sounds - a gently flowing stream, waves...".' },
+                  { id: 'q26', num: 26, type: 'mcq', prompt: 'The writer refers to "a busy roadside on a windy day" in the 6th section to illustrate that', options: ['A. unwanted noise could be erased from video recordings.', 'B. some environments are difficult for the hearing-impaired.', 'C. when noises are combined in a video they are difficult to erase.', 'D. people must cooperate in order to learn how to apply the technology.'], answer: 'A', explain: 'Đoạn 6: minh họa việc tách tạp âm khỏi bản ghi hình video.' }
+                ]
+              }
+            ]
+          },
+          {
+            id: 'p3',
+            label: 'Passage 3',
+            title: 'An Enterprise Education Programme in Hong Kong',
+            subtitle: 'Evaluating the Teen Entrepreneurs Competition (TEC)',
+            paragraphs: [
+              { id: 'v8t9p3-1', text: 'The Teen Entrepreneurs Competition (TEC) is an enterprise education programme developed by the Business Studies Division at the Hong Kong Institute of Education (HKIEd), the major training body for school teachers in Hong Kong. <span data-ev="q28"><span data-ev="q29">It has the following key objectives: to enable secondary school business students to integrate their conceptual learning with real business practices; to promote a collaborative approach to enterprise education; and to build up formal links between HKIEd, schools and entrepreneurs.</span></span>' },
+              { id: 'v8t9p3-2', text: '<span data-ev="q27">Among the various enterprise programmes in Hong Kong, TEC is unique as it is principally organised by pre-service teachers on their B.Ed course. At the beginning of the academic year, these pre-service teachers form an executive committee. They are advised by tutors in the Business Studies Division and some of them are selected to act as TEC instructors.</span> <span data-ev="q30"><span data-ev="q31">These instructors attend a series of training sessions that cover the concepts of entrepreneurship and practical skills for business start-ups.</span></span> They are then sent to the schools to co-work with teachers and meet the competition teams.' },
+              { id: 'v8t9p3-3', text: '<span data-ev="q32">Over a three-month period, the teams are required to brainstorm an innovative business start-up that is suitable for the Chinese New Year.</span> They then draft a business proposal, turn this into a real business by sourcing or creating their products, and set up a market stall at the HKIEd campus. The teams\' business ideas and sales performance are assessed by an adjudicating panel that is made up of entrepreneurs, school principals, teachers, students and customers.' },
+              { id: 'v8t9p3-4', text: '<span data-ev="q33">TEC has run annually for three years and has received favourable responses from both the education and local communities. In a recent evaluation survey, most participants ranked themselves in the satisfactory performance category and considered they had gained practical skills to run a small business.</span> A typical response was: "I understand enterprise better and have developed a good team spirit." Moreover, positive views were obtained from some participants despite the fact that they had not had a good experience. <span data-ev="q34">For example, one participant reflected: "I initially received a lot of criticism and even thought about giving up. However, I eventually learned to work in a systematic way."</span>' },
+              { id: 'v8t9p3-5', text: 'The positive evaluation outcomes came not only from participants but from other stakeholders as well. The adjudicators commented that most of the business plans demonstrated an adequate understanding and application of entrepreneurship in the context of seasonal sales. <span data-ev="q35"><span data-ev="q36">In addition, the school teachers stated that TEC was a good platform in that it enabled their students to engage in business. They felt the zero drop-out rate strongly supported their views on the promising future of TEC.</span></span>' },
+              { id: 'v8t9p3-6', text: '<span data-ev="q37">The positive post-activity evaluations were indications of the programme\'s success, but an assessment of how well TEC met its objectives will clarify how sustainable it is as an enterprise education programme. One objective was to provide participants with the opportunity to integrate conceptual learning with real business situations. The research studies that were carried out indicated that the school students taking part in TEC were able to apply entrepreneurial knowledge gained in their studies to the authentic business situations created by the programme.</span> In fact, participants not only succeeded in doing this, but also increased their overall understanding of business enterprise.' },
+              { id: 'v8t9p3-7', text: '<span data-ev="q38">The research studies also demonstrated that the objective of promoting a collaborative approach to enterprise education was met. From the very start of the programme considerable emphasis was placed on collaboration and teamwork. The participants had to cope in a learning environment which was full of ever-changing challenges, and this meant they had to find ways to deal with events as they occurred.</span> This involved participants taking responsibility for their assigned role within the team and working closely with other team members.' },
+              { id: 'v8t9p3-8', text: '<span data-ev="q39">The third aim was to develop a network between business and the business education field. Local entrepreneurs acted as sponsors and had an important role in ensuring the programme was financially viable.</span> The network broadly consisted of three tiers. The first tier was made up of key players, including the participants, the teachers, the instructors and the executive committee. <span data-ev="q40">The second tier was an organisational level that mainly consisted of the participating schools and the HKIEd. The contribution of the teacher training institute was to provide logistical support for implementing the programme, including the provision of a venue and a credible point of contact between the schools and the committee.</span> Finally, the third tier consisted of the entrepreneurs who served as judges or sponsors, community groups, the local press and the customers themselves.' }
+            ],
+            questionGroups: [
+              {
+                title: 'Questions 27 - 32',
+                instruction: 'Complete the summary using the list of words, A–K, below.',
+                boxTitle: 'Word List (A–K)',
+                boxOptions: ['A. management', 'B. venture', 'C. resources', 'D. workshops', 'E. companies', 'F. guidance', 'G. finance', 'H. theories', 'I. outcomes', 'J. aims', 'K. network'],
+                questions: [
+                  { id: 'q27', num: 27, type: 'match', options: ['A','B','C','D','E','F','G','H','I','J','K'], prompt: 'The executive committee is made up of pre-service teachers who receive ___ from HKIEd staff.', answer: 'F', explain: 'Đoạn 2: "advised by tutors" = receive guidance (F).' },
+                  { id: 'q28', num: 28, type: 'match', options: ['A','B','C','D','E','F','G','H','I','J','K'], prompt: 'The ___ of the programme include giving secondary school students authentic business tasks...', answer: 'J', explain: 'Đoạn 1: "key objectives" = aims (J).' },
+                  { id: 'q29', num: 29, type: 'match', options: ['A','B','C','D','E','F','G','H','I','J','K'], prompt: '...and developing a ___ consisting of the institute, local business people and schools.', answer: 'K', explain: 'Đoạn 1 & 8: xây dựng mối liên kết/mạng lưới = network (K).' },
+                  { id: 'q30', num: 30, type: 'match', options: ['A','B','C','D','E','F','G','H','I','J','K'], prompt: 'Before meeting the teams, the instructors go to ___ where they develop practical skills...', answer: 'D', explain: 'Đoạn 2: "training sessions" = workshops (D).' },
+                  { id: 'q31', num: 31, type: 'match', options: ['A','B','C','D','E','F','G','H','I','J','K'], prompt: '...and are taught a range of entrepreneurial ___.', answer: 'H', explain: 'Đoạn 2: "concepts of entrepreneurship" = theories (H).' },
+                  { id: 'q32', num: 32, type: 'match', options: ['A','B','C','D','E','F','G','H','I','J','K'], prompt: 'The competition requires teams to come up with a new business ___ for the Chinese New Year.', answer: 'B', explain: 'Đoạn 3: "business start-up" = venture (B).' }
+                ]
+              },
+              {
+                title: 'Questions 33 - 36',
+                instruction: 'Choose YES, NO, or NOT GIVEN.',
+                questions: [
+                  { id: 'q33', num: 33, type: 'ynng', prompt: 'The questionnaire results indicated that relatively few participants were satisfied with their performance in TEC.', answer: 'NO', explain: 'Đoạn 4: hầu hết người tham gia ("most participants") tự đánh giá đạt yêu cầu.' },
+                  { id: 'q34', num: 34, type: 'ynng', prompt: 'One participant was initially tempted to withdraw from the competition.', answer: 'YES', explain: 'Đoạn 4: "even thought about giving up".' },
+                  { id: 'q35', num: 35, type: 'ynng', prompt: 'School teachers believed that some of their students were better suited to taking part in the competition than others.', answer: 'NOT GIVEN', explain: 'Bài không so sánh mức độ phù hợp giữa các học sinh.' },
+                  { id: 'q36', num: 36, type: 'ynng', prompt: 'School teachers thought that participants\' sustained interest in the programme confirmed their positive opinion of it.', answer: 'YES', explain: 'Đoạn 5: tỷ lệ bỏ cuộc bằng 0 ("zero drop-out rate") củng cố đánh giá tích cực của giáo viên.' }
+                ]
+              },
+              {
+                title: 'Questions 37 - 40',
+                instruction: 'Choose the correct letter, A, B, C or D.',
+                questions: [
+                  { id: 'q37', num: 37, type: 'mcq', prompt: 'In the sixth paragraph what point does the writer make about the TEC programme?', options: ['A. The programme enabled participants to put theory into practice.', 'B. There is little agreement on how sustainable the programme is.', 'C. The participants\' evaluations of the programme were inconsistent.', 'D. The programme showed how little participants knew about business.'], answer: 'A', explain: 'Đoạn 6: học sinh áp dụng được kiến thức lý thuyết vào tình huống kinh doanh thực tế.' },
+                  { id: 'q38', num: 38, type: 'mcq', prompt: 'What does the writer say about the objective of promoting a collaborative approach?', options: ['A. Different participants adopted different strategies.', 'B. The results of the research studies were inconclusive.', 'C. The nature of the situations ensured that participants co-operated.', 'D. Some participants were unable to develop the relevant skills.'], answer: 'C', explain: 'Đoạn 7: môi trường thử thách thay đổi liên tục buộc các thành viên phải phối hợp chặt chẽ.' },
+                  { id: 'q39', num: 39, type: 'mcq', prompt: 'What does the writer say about TEC\'s connections with the business world?', options: ['A. Entrepreneurs offered valuable professional advice.', 'B. There were a few communication problems with the entrepreneurs.', 'C. Some entrepreneurs were unwilling to provide a suitable venue.', 'D. Entrepreneurs helped to make the programme workable in terms of costs.'], answer: 'D', explain: 'Đoạn 8: doanh nhân địa phương làm nhà tài trợ giúp chương trình khả thi về tài chính.' },
+                  { id: 'q40', num: 40, type: 'mcq', prompt: 'According to the final paragraph, the Hong Kong Institute of Education', options: ['A. has voted to continue offering the programme.', 'B. was central in securing support from community groups.', 'C. has improved its reputation as a result of the programme.', 'D. was a useful link between the other contributors.'], answer: 'D', explain: 'Đoạn cuối: HKIEd là đầu mối liên hệ đáng tin cậy giữa các trường và ban điều phối.' }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
+        id: 'vol8-test10',
+        title: 'IELTS Vol 8 — Reading Test 10',
+        subtitle: 'Full Academic Reading • 3 Passages (Kèm giải thích chi tiết)',
+        category: 'full',
+        level: 'Band 6.5 – 8.0',
+        timeMinutes: 60,
+        totalQuestions: 40,
+        passages: [
+          {
+            id: 'p1',
+            label: 'Passage 1',
+            title: 'The Whale Goes to Court',
+            subtitle: 'A remarkable legal drama in the U.S.A.',
+            paragraphs: [
+              { id: 'v8t10p1-1', text: '<span data-ev="q1">In 1818 a whale became the subject of a controversial court case in New York City. The case involved an old law requiring those who sold fish oil to pay a fee in order to have their barrels inspected by city officials, and certified.</span> <span data-ev="q2">However, an oil merchant named Samuel Judd refused to pay the inspection fee on three barrels of oil, claiming that no inspection was necessary because it was whale oil, and whales were not fish.</span> The state disagreed, and so a date was set for a court to decide not a point of law, but the answer to a more fundamental question: is a whale a fish?' },
+              { id: 'v8t10p1-2', text: 'As simple as that question may appear today, the answer was far from obvious in the early nineteenth century. <span data-ev="q4">Indeed, the public debate in New York sparked off by the trial was sensational.</span> At stake was nothing less than what most regarded as the order of nature. According to the commonly accepted scheme of things, if an animal was not a beast or a bird, it was a fish, regardless of whether it breathed air or suckled its young. <span data-ev="q5">For as long as anyone could remember, all non-human creatures had been organised according to the categories of birds, beasts and fish.</span> For the average person the answer seemed perfectly obvious: whales swam in the sea and therefore they were fish.' },
+              { id: 'v8t10p1-3', text: 'Against this traditional framework stood the new Linnaean system of classification, which sought to introduce more scientific values into the classification of living things. <span data-ev="q7">Barely half a century old in 1818, the Linnaean system controversially classified whales as mammals because they shared two mammalian characteristics: they were warm-blooded and breathed air.</span>' },
+              { id: 'v8t10p1-4', text: 'So the trial began in December 1818. Judd\'s defence lawyers chose as their star witness one of New York\'s most prominent figures, the congressman Samuel Mitchill. <span data-ev="q8">Referred to as a "living encyclopaedia" and a "walking library", Mitchill was a renowned natural history lecturer at the College of Physicians and Surgeons who liked to dare his students to test his knowledge of the natural world.</span> Scientifically, it was an open-and-shut case, and Judd\'s defence lawyers believed they only had to insist that it be decided by biology alone.' },
+              { id: 'v8t10p1-5', text: 'But lawyers for the New York City fish-oil inspectors chose a different tack. <span data-ev="q9">Lead counsel William Sampson turned the trial into a contest between scientific learning and common sense, by asking plain-spoken whalers to make their case before the jury.</span>' },
+              { id: 'v8t10p1-6', text: 'The crux of Sampson\'s case was the trial\'s implication with regard to humans, should Judd be found not guilty. Sampson told jury members that if they accepted Mitchill\'s testimony on whales, they were obliged to accept a lower place for their own kind in the natural order. As a result, Mitchill\'s day in court did not go smoothly, not least because he was forced to acknowledge serious disputes among his peers regarding exactly how to classify biological organisms. <span data-ev="q10">The smooth-talking Sampson then claimed Mitchill\'s beliefs had their origin in Europe—something he rightly judged would infuriate the citizens of always-independent New York.</span>' },
+              { id: 'v8t10p1-7', text: 'Ultimately, what won the case for Samuel Judd were not Mitchill\'s scientific arguments, but testimony from a different sphere altogether. <span data-ev="q11"><span data-ev="q12">In New York\'s markets, the merchants implicitly understood that whale oil and fish oil were not the same: whale oil could be used as a fuel for lamps because it could be burned without giving off smoke; fish oil, on the other hand, was nasty, impure stuff used primarily in tanning leather. In the end it was this testimony that led to Judd\'s victory.</span></span>' },
+              { id: 'v8t10p1-8', text: 'The trial of the whale still has relevance today, when the court of public opinion remains easily swayed by sceptics. <span data-ev="q13">Whether the issue today is the effects of human activity on the climate of this planet, or one of many other contemporary topics, the legacy of Judd\'s case continues to be of relevance.</span>' }
+            ],
+            questionGroups: [
+              {
+                title: 'Questions 1 - 7',
+                instruction: 'Choose TRUE, FALSE, or NOT GIVEN.',
+                questions: [
+                  { id: 'q1', num: 1, type: 'tfng', prompt: 'An inspection fee on fish oil was introduced in New York in 1818.', answer: 'FALSE', explain: 'Đoạn 1: đây là "an old law" — đã ban hành trước năm 1818.' },
+                  { id: 'q2', num: 2, type: 'tfng', prompt: 'Samuel Judd argued that the inspection fee should exclude whale oil.', answer: 'TRUE', explain: 'Đoạn 1: Judd từ chối nộp phí vì dầu cá voi không phải dầu cá.' },
+                  { id: 'q3', num: 3, type: 'tfng', prompt: 'Judd had been in trouble with city officials before the inspection fee disagreement.', answer: 'NOT GIVEN', explain: 'Bài không nhắc đến việc Judd từng gặp rắc rối trước đó.' },
+                  { id: 'q4', num: 4, type: 'tfng', prompt: 'Many New Yorkers were interested in the court case at the time.', answer: 'TRUE', explain: 'Đoạn 2: cuộc tranh luận công khai gây chấn động dư luận ("sensational").' },
+                  { id: 'q5', num: 5, type: 'tfng', prompt: 'Traditionally, non-human creatures had been classified in one of three groups.', answer: 'TRUE', explain: 'Đoạn 2: phân thành 3 nhóm chim, thú và cá ("birds, beasts and fish").' },
+                  { id: 'q6', num: 6, type: 'tfng', prompt: 'Generally speaking, ordinary people thought fish were the lowest form of life.', answer: 'NOT GIVEN', explain: 'Bài không nói người dân xem cá là dạng sống thấp kém nhất.' },
+                  { id: 'q7', num: 7, type: 'tfng', prompt: 'Whales were excluded from the Linnaean system in 1818.', answer: 'FALSE', explain: 'Đoạn 3: hệ thống Linnaeus xếp cá voi vào nhóm động vật có vú.' }
+                ]
+              },
+              {
+                title: 'Questions 8 - 13',
+                instruction: 'Complete the notes below. Write ONE WORD ONLY from the text for each answer.',
+                questions: [
+                  { id: 'q8', num: 8, type: 'fill', prompt: 'Samuel Mitchill worked as a congressman and a ___.', answer: 'lecturer', explain: 'Đoạn 4: "renowned natural history lecturer".' },
+                  { id: 'q9', num: 9, type: 'fill', prompt: 'William Sampson called ___ as witnesses in order to appeal to the common sense of the jury.', answer: 'whalers', explain: 'Đoạn 5: "asking plain-spoken whalers to make their case".' },
+                  { id: 'q10', num: 10, type: 'fill', prompt: 'New Yorkers disliked Mitchill because his ideas came from ___.', answer: 'Europe', explain: 'Đoạn 6: "claimed Mitchill\'s beliefs had their origin in Europe".' },
+                  { id: 'q11', num: 11, type: 'fill', prompt: 'In the end it was statements from local ___, not Mitchill\'s testimony, which helped Judd win.', answer: 'merchants', explain: 'Đoạn 7: lời khai của các thương nhân ("merchants") ở chợ New York.' },
+                  { id: 'q12', num: 12, type: 'fill', prompt: 'Whale oil made a good ___ because it was clean.', answer: 'fuel', explain: 'Đoạn 7: "used as a fuel for lamps because it could be burned without giving off smoke".' },
+                  { id: 'q13', num: 13, type: 'fill', prompt: 'Judd\'s case is relevant today, e.g. in the debate about Earth\'s ___.', answer: 'climate', explain: 'Đoạn 8: "effects of human activity on the climate of this planet".' }
+                ]
+              }
+            ]
+          },
+          {
+            id: 'p2',
+            label: 'Passage 2',
+            title: 'Herbal Medicine',
+            subtitle: 'The history, potential, and regulation of herbal remedies in New Zealand',
+            paragraphs: [
+              { id: 'v8t10p2-1', label: 'A', text: 'There is an age-old practice of harvesting plants and herbs in their natural environment for use as medicines. <span data-ev="q25">And today there is huge potential for New Zealand to develop a herb industry based on the excellent growing conditions and expertise there, according to Phil Rasmussen, a pharmacist and medical herbalist.</span> <span data-ev="q15">Take arnica for example, a popular pharmaceutical herb used to treat bruises and joint problems.</span> Traditionally collected by Romanian communities in Europe, it is now in high demand worldwide. A 2008 report for Plant and Food Research concluded that New Zealand has a good opportunity to cultivate arnica for international markets. <span data-ev="q23">However, the initiative was stopped in its tracks when the government abruptly halted funding for the research programme. It was an unjustified move, according to agronomist Malcolm Douglas, based on a number of inaccurate views about weed invasion.</span>' },
+              { id: 'v8t10p2-2', label: 'B', text: 'The history of herbal medicines in New Zealand has long featured disagreements of this sort. <span data-ev="q18">For the early Maori people—the original inhabitants of New Zealand—the forest was well stocked with edible plants that were an obvious source of nutrition, but that were taken for the relief of pain as well.</span> <span data-ev="q19">While the earliest European doctors in New Zealand relied on imported dried herbs, many were keen to include native plants in their practices: in his book published in 1891, herbalist James Neil described manuka and koromiko as among New Zealand\'s most valuable herbs.</span> In 1907 Neil petitioned parliament for legal status for herbalists, but he was unsuccessful.' },
+              { id: 'v8t10p2-3', label: 'C', text: '<span data-ev="q20">In fact, traditional Maori medicine faced a more determined challenge. In 1908 the government passed a controversial law that had the effect of restricting traditional herbal practice, or pushing it underground.</span> Then for a brief period in the mid-20th century, herbal medicine was largely ignored. <span data-ev="q21">But a centuries-old tradition was not going to disappear so easily, and in the 1980s the NZAMH was revived, and it became possible to complete a course in herbal medicine at several polytechnics around the country.</span>' },
+              { id: 'v8t10p2-4', label: 'D', text: 'Today, the ideas of herbalists in the 1980s—eat a varied diet, include lots of fresh fruit and vegetables, recognise stress—are completely accepted by the medical establishment. <span data-ev="q14">Natural health products are big sellers in pharmacies, and global pharmaceutical companies are buying up natural supplement brands or developing their own.</span>' },
+              { id: 'v8t10p2-5', label: 'E', text: '<span data-ev="q17">What\'s more, according to Rasmussen, robust clinical trials show that herbal medicine is generally safe—safer than most drugs. "It doesn\'t do everything," he says, "but there\'s a lot it does do, particularly in terms of preventative health care."</span> One significant issue for export-oriented producers is guaranteeing standards. Rasmussen\'s range is produced under the Good Manufacturing Practice (GMP) scheme. <span data-ev="q26">So too is the range produced by Sandra Clair, who says that such assurance is expensive but necessary if you want to export herbal remedies to the rest of the world.</span>' },
+              { id: 'v8t10p2-6', label: 'F', text: '<span data-ev="q22">According to Rasmussen, some herbs should require a prescription from a suitably qualified medical herbalist or doctor.</span> For example, consumers shouldn\'t be able to buy St John\'s Wort at their local supermarket because it can interact harmfully with pharmaceutical drugs. <span data-ev="q24">Isla Burgess agrees that tighter regulation is necessary, because the great majority of medicinal plants are harvested from the wild and impact their local ecosystem—such as slippery elm trees in the USA.</span> <span data-ev="q16">But others argue that more regulation would be prohibitively expensive for all but the largest manufacturers—a change, cautions Clair, that would probably put some local companies out of business.</span>' }
+            ],
+            questionGroups: [
+              {
+                title: 'Questions 14 - 17',
+                instruction: 'Which paragraph (A–F) contains the following information?',
+                questions: [
+                  { id: 'q14', num: 14, type: 'match', options: ['A','B','C','D','E','F'], prompt: 'A reference to the interest shown by large corporations in herbal remedies', answer: 'D', explain: 'Đoạn D: các tập đoàn dược phẩm toàn cầu đang mua lại hoặc tự phát triển thương hiệu thực phẩm bổ sung tự nhiên.' },
+                  { id: 'q15', num: 15, type: 'match', options: ['A','B','C','D','E','F'], prompt: 'Examples of the uses of one particular herbal medicine', answer: 'A', explain: 'Đoạn A: thảo dược arnica dùng trị vết bầm và đau khớp.' },
+                  { id: 'q16', num: 16, type: 'match', options: ['A','B','C','D','E','F'], prompt: 'A warning that small companies cannot afford stricter controls of the herbal medicine industry', answer: 'F', explain: 'Đoạn F: Clair cảnh báo quy định quá chặt sẽ khiến các công ty địa phương đóng cửa.' },
+                  { id: 'q17', num: 17, type: 'match', options: ['A','B','C','D','E','F'], prompt: 'A statement by one expert about the effectiveness and limitations of herbal medicines', answer: 'E', explain: 'Đoạn E: Rasmussen nói thảo dược không chữa được mọi thứ nhưng rất tốt cho phòng ngừa.' }
+                ]
+              },
+              {
+                title: 'Questions 18 - 21',
+                instruction: 'Complete the summary below. Write ONE WORD ONLY from the passage.',
+                questions: [
+                  { id: 'q18', num: 18, type: 'fill', prompt: 'Originally, the Maori people consumed plants to help deal with ___ and also as food.', answer: 'pain', explain: 'Đoạn B: "taken for the relief of pain as well".' },
+                  { id: 'q19', num: 19, type: 'fill', prompt: 'A ___ by James Neil showed that some Europeans recognized the medicinal value of native plants.', answer: 'book', explain: 'Đoạn B: "in his book published in 1891".' },
+                  { id: 'q20', num: 20, type: 'fill', prompt: 'In 1908, the use of herbal medicines was made more difficult because of a new ___.', answer: 'law', explain: 'Đoạn C: "the government passed a controversial law".' },
+                  { id: 'q21', num: 21, type: 'fill', prompt: 'In the 1980s, a number of institutions started offering a ___ in the subject.', answer: 'course', explain: 'Đoạn C: "complete a course in herbal medicine".' }
+                ]
+              },
+              {
+                title: 'Questions 22 - 26',
+                instruction: 'Match each statement with the correct person, A–D. You may use any letter more than once.',
+                boxTitle: 'List of People',
+                boxOptions: ['A. Phil Rasmussen', 'B. Malcolm Douglas', 'C. Sandra Clair', 'D. Isla Burgess'],
+                questions: [
+                  { id: 'q22', num: 22, type: 'match', options: ['A','B','C','D'], prompt: 'There ought to be restrictions on where you can buy some herbal medicines.', answer: 'A', explain: 'Đoạn F: Phil Rasmussen đề xuất phải có đơn kê thay vì bán tự do ở siêu thị.' },
+                  { id: 'q23', num: 23, type: 'match', options: ['A','B','C','D'], prompt: 'The authorities stopped supporting one project without a good reason.', answer: 'B', explain: 'Đoạn A: Malcolm Douglas cho rằng ngừng tài trợ là quyết định thiếu cơ sở.' },
+                  { id: 'q24', num: 24, type: 'match', options: ['A','B','C','D'], prompt: 'The herbal medicine industry has an effect on the environment where some plant-based medicines are found.', answer: 'D', explain: 'Đoạn F: Isla Burgess nêu tác động lên hệ sinh thái địa phương.' },
+                  { id: 'q25', num: 25, type: 'match', options: ['A','B','C','D'], prompt: 'New Zealand has the human resources and natural environment to grow herbs commercially.', answer: 'A', explain: 'Đoạn A: Phil Rasmussen nhấn mạnh điều kiện trồng trọt và chuyên môn tại NZ.' },
+                  { id: 'q26', num: 26, type: 'match', options: ['A','B','C','D'], prompt: 'It is essential for herbal medicines to have international certification, despite the cost.', answer: 'C', explain: 'Đoạn E: Sandra Clair nói chứng nhận quốc tế tuy đắt nhưng bắt buộc để xuất khẩu.' }
+                ]
+              }
+            ]
+          },
+          {
+            id: 'p3',
+            label: 'Passage 3',
+            title: 'Science in the Kitchen',
+            subtitle: 'Chefs are bringing a new standard of experimentation and precision to their cooking',
+            paragraphs: [
+              { id: 'v8t10p3-1', text: '<span data-ev="q27">There is a recent movement in the world of food, in which chefs are collaborating with scientists to teach themselves the chemistry and physics of cuisine.</span> <span data-ev="q36">Colin Osborne of the Royal Society of Chemistry in London is enthusiastic: "Chefs are using unusual methods to produce exciting dishes that would be impossible without modern science," he says.</span> <span data-ev="q28">You may wonder what\'s wrong with long established culinary traditions. The fact is, many culturally ingrained cooking methods are less than perfect.</span> Osborne gives the example of the common belief that frying meat seals in moisture, while researchers who weighed the meat actually found that moisture is lost in the process.' },
+              { id: 'v8t10p3-2', text: '<span data-ev="q32">Hervé This, director of the Molecular Gastronomy team at the French National Institute for Agricultural Research, spends much of his time trying to disprove culinary old wives\' tales.</span> <span data-ev="q37">"The first modern chemists used kitchen equipment to do their experiments," Hervé This explains. "Since then, chemistry has undergone massive changes—but cooking methods have remained largely as they were in the Middle Ages."</span>' },
+              { id: 'v8t10p3-3', text: '"It\'s seriously important work," says Peter Barham, a physicist at Bristol University. <span data-ev="q33">Barham contends that it\'s difficult to get consistent results from cookery books, because recipes are typically poorly written. In stark contrast, he notes, scientific papers are subject to peer review, whereby experts pore over experiments to ensure they can be accurately reproduced.</span>' },
+              { id: 'v8t10p3-4', text: 'Barham also collaborates with leading British chef Heston Blumenthal, proprietor of The Fat Duck, a restaurant in the south of England. <span data-ev="q29">The restaurant is widely regarded as one of the best in the world, serving delightfully unexpected dishes such as nitro scrambled egg and bacon ice cream.</span> <span data-ev="q30">El Bulli in Catalonia, Spain—directed by chef Ferran Adrià—is another leading restaurant thus enthusiastically engaging with scientific techniques. It closes for six months of the year (to allow six months for research and development), yet is rumoured to be booked out for an entire year in advance.</span>' },
+              { id: 'v8t10p3-5', text: 'Such restaurants are part of the movement known as "molecular gastronomy", an expression coined by physicist Nicholas Kurti, working in collaboration with Hervé This. <span data-ev="q34">Kurti once quipped that "it is a sad reflection that we know the temperature inside the stars better than the temperature inside a soufflé."</span> <span data-ev="q38">Kurti and Hervé This devised the expression "molecular gastronomy" during the 1980s to denote the science of culinary transformations and eating phenomena, and differentiate it from food science.</span>' },
+              { id: 'v8t10p3-6', text: '<span data-ev="q39">"Twenty years ago the worlds of science and cooking were neatly compartmentalised," agrees author Harold McGee, a top food science writer.</span> <span data-ev="q31">In a revised edition, McGee says the book was "riding a rising wave of general interest in food, a wave that grew and grew, and knocked down the barriers between science and cooking, especially in the last decade."</span>' },
+              { id: 'v8t10p3-7', text: '<span data-ev="q35">So what does the future hold? Rachel Edwards Stuart is a graduate PhD student who is studying some remarkable food additives, including modified cellulose gels that solidify on heating and melt again as they are cooled. The idea is to make dishes that develop different flavours as they are eaten.</span> <span data-ev="q40">"The concept came from Roald Dahl\'s children\'s book Charlie and the Chocolate Factory, where Willy Wonka makes a bubble gum that is a whole meal in one sweet," she says.</span>' }
+            ],
+            questionGroups: [
+              {
+                title: 'Questions 27 - 31',
+                instruction: 'Choose YES, NO, or NOT GIVEN.',
+                questions: [
+                  { id: 'q27', num: 27, type: 'ynng', prompt: 'Scientists and chefs have a long-established history of working together.', answer: 'NO', explain: 'Đoạn 1: đây là xu hướng gần đây ("a recent movement").' },
+                  { id: 'q28', num: 28, type: 'ynng', prompt: 'Traditional ways of cooking tend to be supported by modern scientific research.', answer: 'NO', explain: 'Đoạn 1: khoa học hiện đại chỉ ra nhiều phương pháp truyền thống chưa hoàn hảo.' },
+                  { id: 'q29', num: 29, type: 'ynng', prompt: 'The food produced by Heston Blumenthal at The Fat Duck is unconventional.', answer: 'YES', explain: 'Đoạn 4: phục vụ món bất ngờ như trứng đông lạnh nitơ và kem thịt xông khói.' },
+                  { id: 'q30', num: 30, type: 'ynng', prompt: 'El Bulli is the most popular restaurant of its kind in Spain.', answer: 'NOT GIVEN', explain: 'Bài nói El Bulli rất nổi tiếng nhưng không so sánh xem có phải số 1 ở Tây Ban Nha không.' },
+                  { id: 'q31', num: 31, type: 'ynng', prompt: 'McGee has plans to open his own restaurant.', answer: 'NOT GIVEN', explain: 'Bài không nhắc tới việc tác giả McGee có kế hoạch mở nhà hàng.' }
+                ]
+              },
+              {
+                title: 'Questions 32 - 35',
+                instruction: 'Choose the correct letter, A, B, C or D.',
+                questions: [
+                  { id: 'q32', num: 32, type: 'mcq', prompt: 'The purpose of Hervé This\'s research is to', options: ['A. determine how chemistry has influenced modern cooking.', 'B. provide a scientific basis for traditional cooking methods.', 'C. show that long held beliefs about cooking are wrong.', 'D. offer practical advice to those who cook at home.'], answer: 'C', explain: 'Đoạn 2: bác bỏ những quan niệm dân gian sai lầm về nấu ăn.' },
+                  { id: 'q33', num: 33, type: 'mcq', prompt: 'According to Peter Barham, one difference between cookery books and scientific papers is that', options: ['A. scientific papers are checked by more people.', 'B. the writers of cookery books need not be qualified.', 'C. the language used in scientific papers is more complicated.', 'D. recipe writers can profit more financially than scientific writers.'], answer: 'A', explain: 'Đoạn 3: bài báo khoa học trải qua quá trình phản biện (peer review) của nhiều chuyên gia.' },
+                  { id: 'q34', num: 34, type: 'mcq', prompt: 'Nicholas Kurti referred to a soufflé in order to', options: ['A. give an example of a dish that can easily be ruined by excess heat.', 'B. highlight the inadequacy of scientific research into cooking.', 'C. show that cooking is similar to other scientific processes.', 'D. confess his own limitations as a cook.'], answer: 'B', explain: 'Đoạn 5: châm biếm rằng ta biết nhiệt độ trong các ngôi sao rõ hơn trong chiếc bánh soufflé.' },
+                  { id: 'q35', num: 35, type: 'mcq', prompt: 'One aspect of Rachel Edwards Stuart\'s research involves', options: ['A. matching solid food to complementary liquids.', 'B. determining which tastes appeal to young people.', 'C. studying how food changes form in certain conditions.', 'D. evaluating the risk of damage from using preservatives in food.'], answer: 'C', explain: 'Đoạn 7: nghiên cứu gel cellulose đông lại khi nóng và tan chảy khi nguội.' }
+                ]
+              },
+              {
+                title: 'Questions 36 - 40',
+                instruction: 'Complete each sentence with the correct ending, A–H, below.',
+                boxTitle: 'List of Endings (A–H)',
+                boxOptions: [
+                  'A. there used to be a clear division between cooking and science.',
+                  'B. well established cooking traditions have come back into fashion.',
+                  'C. cooking has failed to keep pace with scientific developments.',
+                  'D. an imaginary invention inspired scientific research.',
+                  'E. science has helped cooks make meals that would otherwise be unachievable.',
+                  'F. an award was given to acknowledge work in scientific gastronomy.',
+                  'G. there is new terminology to describe the study of culinary reactions.',
+                  'H. the home cook is not able to achieve the same level of innovation as a professional chef.'
+                ],
+                questions: [
+                  { id: 'q36', num: 36, type: 'match', options: ['A','B','C','D','E','F','G','H'], prompt: 'Colin Osborne explains that ___', answer: 'E', explain: 'Đoạn 1: khoa học giúp đầu bếp làm ra những món vốn không thể làm được.' },
+                  { id: 'q37', num: 37, type: 'match', options: ['A','B','C','D','E','F','G','H'], prompt: 'Hervé This\'s research has led him to the view that ___', answer: 'C', explain: 'Đoạn 2: hóa học tiến xa nhưng nấu ăn vẫn như thời Trung Cổ.' },
+                  { id: 'q38', num: 38, type: 'match', options: ['A','B','C','D','E','F','G','H'], prompt: 'Thanks to the joint effort of Nicholas Kurti and Hervé This, ___', answer: 'G', explain: 'Đoạn 5: đặt ra thuật ngữ mới "molecular gastronomy".' },
+                  { id: 'q39', num: 39, type: 'match', options: ['A','B','C','D','E','F','G','H'], prompt: 'Food writer Harold McGee says that ___', answer: 'A', explain: 'Đoạn 6: 20 năm trước khoa học và nấu ăn hoàn toàn tách biệt.' },
+                  { id: 'q40', num: 40, type: 'match', options: ['A','B','C','D','E','F','G','H'], prompt: 'Rachel Edwards Stuart gives an example of a case where ___', answer: 'D', explain: 'Đoạn 7: lấy cảm hứng từ viên kẹo tưởng tượng trong truyện Willy Wonka.' }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      {
         id: 'ielts-1',
-        title: 'Passage 1: The Rise of Urban Vertical Farming',
+        title: 'Mini Test 1: The Rise of Urban Vertical Farming',
         subtitle: 'Academic Reading • Environment & Agriculture',
+        category: 'mini',
         level: 'Band 6.0 – 7.0',
         timeMinutes: 20,
         paragraphs: [
@@ -1457,15 +2058,16 @@
           { id: 'q1', type: 'tfng', prompt: 'Vertical farming involves cultivating crops indoors in stacked layers.', answer: 'TRUE', explain: 'Đoạn A nêu rõ: "the practice of growing crops in vertically stacked layers indoors".' },
           { id: 'q2', type: 'tfng', prompt: 'Hydroponic indoor farms require more water than conventional soil farming.', answer: 'FALSE', explain: 'Đoạn B nói ngược lại: sử dụng ít hơn tới 95% lượng nước ("up to 95 percent less water").' },
           { id: 'q3', type: 'tfng', prompt: 'Vertical farms completely eliminate the need for any human workers.', answer: 'NOT GIVEN', explain: 'Bài đọc chỉ nói giảm thuốc trừ sâu hóa học, không đề cập việc loại bỏ hoàn toàn nhân công.' },
-          { id: 'q4', type: 'fill', prompt: 'Complete with ONE WORD: The biggest financial hurdle for vertical farming is high ________ consumption.', answer: 'electricity', explain: 'Đoạn C: "The primary challenge is high electricity consumption".' },
-          { id: 'q5', type: 'mcq', prompt: 'How do researchers suggest lowering operating costs in the future?', options: ['By planting wheat and rice indoors', 'By combining farms with renewable energy', 'By moving farms to rural areas', 'By using chemical pesticides'], answer: 'By combining farms with renewable energy', explain: 'Đoạn D: "pairing vertical farms with renewable energy sources like solar panels could dramatically cut operating costs".' },
+          { id: 'q4', type: 'fill', prompt: 'The biggest financial hurdle for vertical farming is high ___ consumption.', answer: 'electricity', explain: 'Đoạn C: "The primary challenge is high electricity consumption".' },
+          { id: 'q5', type: 'mcq', prompt: 'How do researchers suggest lowering operating costs in the future?', options: ['A. By planting wheat and rice indoors', 'B. By combining farms with renewable energy', 'C. By moving farms to rural areas', 'D. By using chemical pesticides'], answer: 'B', explain: 'Đoạn D: "pairing vertical farms with renewable energy sources like solar panels could dramatically cut operating costs".' },
           { id: 'q6', type: 'tfng', prompt: 'Experts predict vertical farming will totally replace traditional rural farms.', answer: 'FALSE', explain: 'Đoạn D khẳng định: "vertical farms will not completely replace rural agriculture".' }
         ]
       },
       {
         id: 'ielts-2',
-        title: 'Passage 2: How Sleep Shapes Human Memory',
+        title: 'Mini Test 2: How Sleep Shapes Human Memory',
         subtitle: 'Academic Reading • Psychology & Neuroscience',
+        category: 'mini',
         level: 'Band 6.5 – 7.5',
         timeMinutes: 20,
         paragraphs: [
@@ -1476,8 +2078,8 @@
         ],
         questions: [
           { id: 'q1', type: 'tfng', prompt: 'Scientists today believe the brain stops working while humans sleep.', answer: 'FALSE', explain: 'Đoạn A khẳng định hình ảnh thần kinh hiện đại đã bác bỏ quan điểm này — não bộ cực kỳ tích cực khi ngủ.' },
-          { id: 'q2', type: 'fill', prompt: 'Complete with ONE WORD: During deep sleep, new facts move from the ________ to the neocortex.', answer: 'hippocampus', explain: 'Đoạn B: "transferred from the hippocampus to long-term storage in the neocortex".' },
-          { id: 'q3', type: 'mcq', prompt: 'Which sleep stage is closely linked to creativity and emotional memory?', options: ['Light sleep', 'Slow-wave sleep', 'REM sleep', 'Daytime micro-sleep'], answer: 'REM sleep', explain: 'Đoạn B: "REM sleep appears especially important for integrating creative ideas and regulating emotional memories".' },
+          { id: 'q2', type: 'fill', prompt: 'During deep sleep, new facts move from the ___ to the neocortex.', answer: 'hippocampus', explain: 'Đoạn B: "transferred from the hippocampus to long-term storage in the neocortex".' },
+          { id: 'q3', type: 'mcq', prompt: 'Which sleep stage is closely linked to creativity and emotional memory?', options: ['A. Light sleep', 'B. Slow-wave sleep', 'C. REM sleep', 'D. Daytime micro-sleep'], answer: 'C', explain: 'Đoạn B: "REM sleep appears especially important for integrating creative ideas and regulating emotional memories".' },
           { id: 'q4', type: 'tfng', prompt: 'Well-rested participants remembered significantly more words than sleep-deprived ones.', answer: 'TRUE', explain: 'Đoạn C: nhớ nhiều hơn gần 40% ("recalled nearly 40 percent more items").' },
           { id: 'q5', type: 'tfng', prompt: 'Napping for over two hours in the afternoon is recommended for students.', answer: 'FALSE', explain: 'Đoạn D khuyên chỉ nên ngủ trưa 20–30 phút để tránh mệt mỏi/choáng váng.' },
           { id: 'q6', type: 'tfng', prompt: 'Men require more deep slow-wave sleep than women.', answer: 'NOT GIVEN', explain: 'Bài đọc không hề so sánh nhu cầu ngủ giữa nam và nữ.' }
@@ -1485,8 +2087,9 @@
       },
       {
         id: 'ielts-3',
-        title: 'Passage 3: The Secret Language of Ocean Whales',
+        title: 'Mini Test 3: The Secret Language of Ocean Whales',
         subtitle: 'Academic Reading • Marine Biology',
+        category: 'mini',
         level: 'Band 7.0 – 8.0',
         timeMinutes: 20,
         paragraphs: [
@@ -1498,8 +2101,8 @@
         questions: [
           { id: 'q1', type: 'tfng', prompt: 'Humpback whale songs can be heard over distances of hundreds of kilometres underwater.', answer: 'TRUE', explain: 'Đoạn A: "complex songs that can travel hundreds of kilometres through deep water".' },
           { id: 'q2', type: 'tfng', prompt: 'Humpback whale melodies remain identical forever without changing.', answer: 'FALSE', explain: 'Đoạn B: "whale songs are not static" và các giai điệu mới liên tục lan truyền.' },
-          { id: 'q3', type: 'fill', prompt: 'Complete with ONE WORD: Commercial shipping creates low-frequency ________ vibrations that interfere with whale calls.', answer: 'engine', explain: 'Đoạn C: "Low-frequency engine vibrations overlap directly...".' },
-          { id: 'q4', type: 'mcq', prompt: 'How have certain whale groups adapted to noisy oceans?', options: ['By stopping migration completely', 'By singing louder or changing pitch', 'By swimming closer to cargo ships', 'By relying solely on eyesight'], answer: 'By singing louder or changing pitch', explain: 'Đoạn C: "singing louder or shifting the pitch of their calls".' },
+          { id: 'q3', type: 'fill', prompt: 'Commercial shipping creates low-frequency ___ vibrations that interfere with whale calls.', answer: 'engine', explain: 'Đoạn C: "Low-frequency engine vibrations overlap directly...".' },
+          { id: 'q4', type: 'mcq', prompt: 'How have certain whale groups adapted to noisy oceans?', options: ['A. By stopping migration completely', 'B. By singing louder or changing pitch', 'C. By swimming closer to cargo ships', 'D. By relying solely on eyesight'], answer: 'B', explain: 'Đoạn C: "singing louder or shifting the pitch of their calls".' },
           { id: 'q5', type: 'tfng', prompt: 'Some ports give financial discounts to ships that lower their speed.', answer: 'TRUE', explain: 'Đoạn D: "offer reduced fees to cargo vessels that voluntarily slow down".' }
         ]
       }
@@ -2363,15 +2966,22 @@
         basicCategory: 'all',
         basicSearch: '',
         basicLessonId: 'basic-1',
-        basicSubTab: 'theory', // 'theory' | 'test'
+        basicSubTab: 'theory',
         basicQuizAnswers: {},
         basicQuizSubmitted: false,
 
-        ieltsTestId: 'ielts-1',
+        ieltsTestId: 'vol8-test3',
+        ieltsInRoom: false,
+        ieltsPassageIdx: 0,
+        ieltsFilter: 'all',
+        ieltsSearch: '',
+        ieltsDarkMode: false,
+        ieltsFontSize: 15,
+        ieltsLeftPct: 50,
         ieltsAnswers: {},
         ieltsSubmitted: false,
         ieltsHighlightColor: 'hl-yellow',
-        ieltsSecondsLeft: 20 * 60,
+        ieltsSecondsLeft: 60 * 60,
         ieltsTimerRunning: false,
 
         colTopicId: 'col-0',
@@ -3075,6 +3685,21 @@
       const u = appState.currentUser;
       if (!u) return;
 
+      const inFocusedRoom = appState.activeTab === 'ielts' && appState.ui.ieltsInRoom;
+      const headerEl = document.getElementById('app-header');
+      const mobileNavEl = document.getElementById('mobile-nav');
+      const mainEl = document.getElementById('main-content');
+      const guestBanner = document.getElementById('guest-banner');
+
+      if (headerEl) headerEl.classList.toggle('hidden', inFocusedRoom);
+      if (mobileNavEl) mobileNavEl.classList.toggle('hidden', inFocusedRoom);
+      if (guestBanner) guestBanner.classList.toggle('hidden', !u.isGuest || inFocusedRoom);
+      if (mainEl) {
+        mainEl.className = inFocusedRoom
+          ? 'flex-1 w-full p-0 m-0'
+          : 'flex-1 w-full max-w-7xl mx-auto p-4 sm:p-6 lg:p-8 pb-24 lg:pb-10';
+      }
+
       const roleText = u.isSuperAdmin
         ? 'Super Admin'
         : u.isGuest
@@ -3084,6 +3709,8 @@
       document.getElementById('header-role-sub').textContent = roleText;
       document.getElementById('header-username').textContent = u.name;
       document.getElementById('header-avatar').textContent = (u.name || 'U').charAt(0).toUpperCase();
+      const drawerUser = document.getElementById('drawer-user-summary');
+      if (drawerUser) drawerUser.textContent = `${u.name} (${roleText})`;
 
       // Mode switcher for Super Admin / Teacher
       const switchBtn = document.getElementById('mode-switch-btn');
@@ -3091,7 +3718,7 @@
       if (u.isSuperAdmin || u.role === 'teacher') {
         switchBtn.classList.remove('hidden');
         switchBtn.classList.add('flex');
-        switchLabel.textContent = appState.viewMode === 'teacher' ? '👩‍🏫 Chế độ Giáo viên' : '🎒 Chế độ Học viên';
+        switchLabel.textContent = appState.viewMode === 'teacher' ? '👩‍🏫 Giáo viên' : '🎒 Học viên';
       } else {
         switchBtn.classList.add('hidden');
         switchBtn.classList.remove('flex');
@@ -3099,15 +3726,44 @@
 
       const items = getNavItems();
       const desktopNav = document.getElementById('desktop-nav');
-      desktopNav.innerHTML = items.map(it => {
+      desktopNav.innerHTML = items.slice(0, 6).map(it => {
         const active = appState.activeTab === it.id;
-        const baseCls = it.highlight
-          ? (active ? 'bg-butter text-butterDeep border-2 border-butterDeep/40 shadow-sm' : 'bg-butter/45 text-butterDeep hover:bg-butter/80')
-          : (active ? 'bg-lavender/55 text-lavenderDeep shadow-sm' : 'text-inkLight hover:bg-creamSoft hover:text-ink');
+        const baseCls = active
+          ? 'bg-lavender/50 text-lavenderDeep shadow-sm'
+          : 'text-inkLight hover:bg-creamSoft hover:text-ink';
         return `<button onclick="navigateTo('${it.id}')" class="px-3 py-2 rounded-xl text-xs font-extrabold flex items-center gap-1.5 shrink-0 ${baseCls}">
           <i class="fa-solid ${it.icon}"></i><span>${it.label}</span>
         </button>`;
       }).join('');
+
+      // Grouped Slide-out Drawer Navigation (DOL-inspired)
+      const drawerNav = document.getElementById('side-drawer-nav');
+      if (drawerNav) {
+        const groups = [
+          { title: 'Luyện thi IELTS', ids: ['dashboard', 'ielts', 'collocations'] },
+          { title: 'Tiếng Anh nền tảng', ids: ['basic', 'flashcards'] },
+          { title: 'Cá nhân & Quản lý', ids: ['notebook', 'teacher', 'admin'] }
+        ];
+        drawerNav.innerHTML = groups.map(g => {
+          const gItems = items.filter(it => g.ids.includes(it.id));
+          if (!gItems.length) return '';
+          return `
+            <div class="space-y-1">
+              <div class="px-3 text-[10px] font-extrabold uppercase tracking-wider text-inkLight">${g.title}</div>
+              ${gItems.map(it => {
+                const active = appState.activeTab === it.id;
+                const cls = it.highlight
+                  ? (active ? 'bg-butter text-butterDeep border border-butterDeep/40' : 'bg-butter/35 text-butterDeep hover:bg-butter/60')
+                  : (active ? 'bg-lavender/45 text-lavenderDeep' : 'text-ink hover:bg-creamSoft');
+                return `<button onclick="closeSideDrawer(); navigateTo('${it.id}');" class="w-full px-3.5 py-2.5 rounded-2xl text-xs sm:text-sm font-bold flex items-center gap-3 ${cls}">
+                  <i class="fa-solid ${it.icon} w-4 text-center"></i>
+                  <span>${it.label}</span>
+                </button>`;
+              }).join('')}
+            </div>
+          `;
+        }).join('');
+      }
 
       const mobileNav = document.getElementById('mobile-nav-inner');
       mobileNav.innerHTML = items.map(it => {
@@ -3119,6 +3775,92 @@
         </button>`;
       }).join('');
     }
+
+    window.toggleSideDrawer = () => {
+      const drawer = document.getElementById('side-drawer');
+      const bd = document.getElementById('side-drawer-backdrop');
+      if (!drawer || !bd) return;
+      const isOpen = !drawer.classList.contains('-translate-x-full');
+      if (isOpen) {
+        closeSideDrawer();
+      } else {
+        bd.classList.remove('hidden');
+        drawer.classList.remove('-translate-x-full');
+      }
+    };
+
+    window.closeSideDrawer = () => {
+      const drawer = document.getElementById('side-drawer');
+      const bd = document.getElementById('side-drawer-backdrop');
+      if (drawer) drawer.classList.add('-translate-x-full');
+      if (bd) bd.classList.add('hidden');
+    };
+
+    window.openGlobalSearchModal = () => {
+      openModal(`
+        <div class="space-y-4">
+          <div class="flex items-center gap-2">
+            <span class="text-xl">🔍</span>
+            <h3 class="font-display text-lg font-bold text-ink">Tìm nhanh trong Cri and Ge</h3>
+          </div>
+          <input id="global-search-input" type="text" oninput="runGlobalSearch(this.value)" placeholder="Nhập tên đề IELTS, thì, ngữ pháp, collocation hoặc từ vựng..." class="w-full px-4 py-2.5 rounded-2xl border-2 border-lavender/70 focus:border-lavenderDeep focus:outline-none text-sm bg-cream/60" />
+          <div id="global-search-results" class="space-y-2 max-h-80 overflow-y-auto text-xs">
+            <div class="text-inkLight text-center py-4">Gõ từ khóa để tìm xuyên suốt Đề IELTS, 20 bài Ngữ pháp, 136 Collocation & 480 Flashcard ✨</div>
+          </div>
+        </div>
+      `);
+      setTimeout(() => document.getElementById('global-search-input')?.focus(), 80);
+    };
+
+    window.runGlobalSearch = (raw) => {
+      const q = (raw || '').trim().toLowerCase();
+      const box = document.getElementById('global-search-results');
+      if (!box) return;
+      if (!q) {
+        box.innerHTML = '<div class="text-inkLight text-center py-4">Gõ từ khóa để tìm xuyên suốt Đề IELTS, 20 bài Ngữ pháp, 136 Collocation & 480 Flashcard ✨</div>';
+        return;
+      }
+      const hits = [];
+      appState.ieltsTests.forEach(t => {
+        if (t.title.toLowerCase().includes(q) || (t.subtitle || '').toLowerCase().includes(q)) {
+          hits.push({ badge: '📖 IELTS', color: 'bg-skyPastel/70 text-skyDeep', title: t.title, sub: `${getTestQuestionCount(t)} câu • ${t.timeMinutes || 20} phút`, act: `closeModal(); openIeltsTestRoom('${escapeJsInAttr(t.id)}');` });
+        }
+      });
+      appState.basicLessons.forEach(l => {
+        if (l.title.toLowerCase().includes(q)) {
+          hits.push({ badge: '🌱 Ngữ pháp', color: 'bg-mint/70 text-mintDeep', title: l.title, sub: l.level, act: `closeModal(); selectBasicLesson('${escapeJsInAttr(l.id)}'); navigateTo('basic');` });
+        }
+      });
+      appState.collocationTopics.forEach(t => {
+        t.items.forEach(it => {
+          if (it.phrase.toLowerCase().includes(q) || it.meaning.toLowerCase().includes(q)) {
+            hits.push({ badge: '✨ Collocation', color: 'bg-lavender/60 text-lavenderDeep', title: it.phrase, sub: it.meaning, act: `closeModal(); appState.ui.colViewAll=false; appState.ui.colTopicId='${t.id}'; appState.ui.colSearch='${escapeJsInAttr(it.phrase)}'; navigateTo('collocations');` });
+          }
+        });
+      });
+      appState.flashcardDecks.forEach(d => {
+        d.words.forEach((w, idx) => {
+          if (w.word.toLowerCase().includes(q) || w.meaning.toLowerCase().includes(q)) {
+            hits.push({ badge: '🗂️ Flashcard', color: 'bg-blush/60 text-blushDeep', title: `${w.word} (${w.pos})`, sub: `${w.meaning} • ${d.title}`, act: `closeModal(); appState.ui.fcDeckId='${d.id}'; appState.ui.fcMode='learn'; appState.ui.fcCardIdx=${idx}; appState.ui.fcFlipped=false; navigateTo('flashcards');` });
+          }
+        });
+      });
+      const top = hits.slice(0, 18);
+      if (!top.length) {
+        box.innerHTML = '<div class="text-inkLight text-center py-6">Không tìm thấy kết quả phù hợp.</div>';
+        return;
+      }
+      box.innerHTML = top.map(h => `
+        <button onclick="${h.act}" class="w-full text-left p-3 rounded-2xl bg-cream/70 hover:bg-lavender/25 border border-creamSoft flex items-center justify-between gap-2">
+          <div>
+            <span class="inline-block px-2 py-0.5 rounded-lg text-[10px] font-extrabold ${h.color} mb-0.5">${h.badge}</span>
+            <div class="font-bold text-ink text-xs sm:text-sm">${escapeHtml(h.title)}</div>
+            <div class="text-[11px] text-inkLight">${escapeHtml(h.sub)}</div>
+          </div>
+          <i class="fa-solid fa-arrow-right text-inkLight"></i>
+        </button>
+      `).join('');
+    };
 
     window.toggleViewMode = () => {
       appState.viewMode = appState.viewMode === 'teacher' ? 'student' : 'teacher';
@@ -3145,7 +3887,13 @@
         `);
         return;
       }
-      if (appState.activeTab === 'ielts' && tab !== 'ielts') stopIeltsTimer();
+      if (appState.activeTab === 'ielts' && tab !== 'ielts') {
+        stopIeltsTimer();
+        appState.ui.ieltsInRoom = false;
+      }
+      if (tab === 'ielts' && appState.activeTab !== 'ielts') {
+        appState.ui.ieltsInRoom = false;
+      }
       appState.activeTab = tab;
       renderChrome();
       renderView();
@@ -3195,88 +3943,139 @@
     window.renderView = renderView;
 
     // =========================================================================
-    // 9. DASHBOARD VIEW
+    // 9. DASHBOARD VIEW (DOL-INSPIRED CLEAN 3-COL TEST GRID + PASTEL SECTIONS)
     // =========================================================================
+    function renderIeltsTestCard(t, isGuest) {
+      const locked = isGuest && t.id !== 'vol8-test3' && t.id !== 'ielts-1';
+      const qCount = getTestQuestionCount(t);
+      const pCount = getTestPassages(t).length;
+      const sc = appState.progress.ieltsScores[t.id];
+      return `
+        <div class="bg-white rounded-3xl border-2 border-creamSoft hover:border-lavender shadow-card hover:shadow-soft transition p-5 flex flex-col justify-between gap-4">
+          <div class="space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${pCount >= 3 ? 'bg-lavender/55 text-lavenderDeep' : (t.isCustom ? 'bg-butter/70 text-butterDeep' : 'bg-skyPastel/70 text-skyDeep')}">
+                ${t.isCustom ? '⭐ Đề tự nhập' : (pCount >= 3 ? 'Full Test • 3 Passages' : 'Mini Practice • 1 Passage')}
+              </span>
+              ${locked ? '<span class="text-xs">🔒</span>' : (sc ? `<span class="px-2 py-0.5 rounded-full bg-mint/60 text-mintDeep text-[10px] font-extrabold">✓ ${sc.score}/${sc.total}</span>` : '')}
+            </div>
+            <h3 class="font-display font-bold text-base sm:text-lg text-ink leading-snug">${escapeHtml(t.title)}</h3>
+            <div class="text-xs font-semibold text-inkLight flex flex-wrap items-center gap-1.5">
+              <span>${escapeHtml(t.level || 'Academic')}</span>
+              <span>•</span>
+              <span>${qCount} câu</span>
+              <span>•</span>
+              <span>${t.timeMinutes || 20} phút</span>
+            </div>
+          </div>
+          <div>
+            <button data-sparkle="1" onclick="openIeltsTestRoom('${escapeJsInAttr(t.id)}')" class="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white hover:bg-blush/30 border-2 border-blushDeep/55 text-blushDeep font-extrabold text-xs shadow-sm">
+              <span class="w-5 h-5 rounded-full bg-blush/45 flex items-center justify-center text-[9px]"><i class="fa-solid fa-play ml-0.5"></i></span>
+              <span>${sc ? 'Làm lại bài' : 'Làm bài'}</span>
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
     function renderDashboard() {
       const u = appState.currentUser;
+      const isGuest = !!u?.isGuest;
       const basicDone = Object.keys(appState.progress.completedBasic || {}).length;
       const ieltsDone = Object.keys(appState.progress.ieltsScores || {}).length;
       const colDone = Object.keys(appState.progress.collocationScores || {}).length;
       const totalColPhrases = appState.collocationTopics.reduce((sum, t) => sum + t.items.length, 0);
+      const totalFcWords = appState.flashcardDecks.reduce((s, d) => s + d.words.length, 0);
       const nbCount = (appState.progress.notebook || []).length;
 
-      // Homework from joined classes (or sample class)
       const myClasses = appState.classes.filter(c =>
         u.isSuperAdmin || u.role === 'teacher' || (c.members && c.members.some(m => m.uid === u.uid)) || c.code === 'CRIGE01'
       );
       const hwList = myClasses.flatMap(c => (c.homework || []).map(h => ({ ...h, className: c.name })));
+      const featuredTests = appState.ieltsTests.slice(0, 6);
 
       return `
-        <div class="space-y-6">
-          <!-- Hero Welcome -->
-          <div class="rounded-[2rem] bg-gradient-to-r from-blush/55 via-butter/45 to-mint/55 border-2 border-white shadow-soft p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <span class="inline-block px-3 py-1 rounded-full bg-white/80 text-lavenderDeep font-extrabold text-xs mb-2">✨ Không gian học Tiếng Anh & IELTS</span>
+        <div class="space-y-8">
+          <!-- Soft Pastel Hero Banner -->
+          <div class="rounded-[2rem] bg-gradient-to-r from-blush/50 via-butter/40 to-mint/50 border-2 border-white shadow-soft p-6 sm:p-8 flex flex-col md:flex-row md:items-center justify-between gap-5">
+            <div class="space-y-2 max-w-2xl">
+              <span class="inline-block px-3 py-1 rounded-full bg-white/85 text-lavenderDeep font-extrabold text-xs">✨ Luyện thi IELTS & Tiếng Anh toàn diện</span>
               <h1 class="font-display text-2xl sm:text-3xl font-bold text-ink">Xin chào, ${escapeHtml(u.name)}! 🌸</h1>
-              <p class="text-sm text-inkLight mt-1">Hôm nay chúng ta luyện Ngữ pháp 12 Thì, Collocation Band 8.0 hay giải đề IELTS Reading nào?</p>
+              <p class="text-xs sm:text-sm text-inkLight leading-relaxed">
+                Phòng làm bài IELTS chuẩn thi máy chia đôi màn hình kèm Dark Mode dịu mắt, trọn bộ 12 Thì & Ngữ pháp, ${totalColPhrases} cụm Collocation và ${totalFcWords} Flashcard.
+              </p>
             </div>
-            <div class="flex flex-wrap gap-2">
-              <button data-sparkle="1" onclick="navigateTo('basic')" class="px-4 py-2.5 rounded-2xl bg-white text-lavenderDeep font-bold text-xs sm:text-sm shadow-sm hover:shadow">🌱 Học Ngữ pháp</button>
-              <button data-sparkle="1" onclick="navigateTo('collocations')" class="px-4 py-2.5 rounded-2xl bg-lavenderDeep text-white font-bold text-xs sm:text-sm shadow-sm hover:opacity-95">✨ Ôn Collocation</button>
-              <button data-sparkle="1" onclick="navigateTo('ielts')" class="px-4 py-2.5 rounded-2xl bg-mintDeep text-white font-bold text-xs sm:text-sm shadow-sm hover:opacity-95">📖 Đề IELTS</button>
-            </div>
-          </div>
-
-          <!-- Stats Row -->
-          <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5">
-              <div class="text-2xl mb-1">🌱</div>
-              <div class="text-2xl font-display font-bold text-ink">${basicDone} / ${appState.basicLessons.length}</div>
-              <div class="text-xs font-bold text-inkLight mt-0.5">Bài Ngữ pháp & 12 Thì</div>
-            </div>
-            <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5">
-              <div class="text-2xl mb-1">✨</div>
-              <div class="text-2xl font-display font-bold text-lavenderDeep">${colDone} / ${appState.collocationTopics.length}</div>
-              <div class="text-xs font-bold text-inkLight mt-0.5">Chủ đề Collocation đã test</div>
-            </div>
-            <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5">
-              <div class="text-2xl mb-1">📖</div>
-              <div class="text-2xl font-display font-bold text-mintDeep">${ieltsDone} / ${appState.ieltsTests.length}</div>
-              <div class="text-xs font-bold text-inkLight mt-0.5">Đề IELTS Reading đã làm</div>
-            </div>
-            <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5">
-              <div class="text-2xl mb-1">🔖</div>
-              <div class="text-2xl font-display font-bold text-blushDeep">${nbCount}</div>
-              <div class="text-xs font-bold text-inkLight mt-0.5">Mục cần ôn trong Sổ tay</div>
+            <div class="flex flex-wrap gap-2 shrink-0">
+              <button data-sparkle="1" onclick="openIeltsTestRoom('${escapeJsInAttr(appState.ieltsTests[0].id)}')" class="px-5 py-2.5 rounded-full bg-gradient-to-r from-blushDeep to-lavenderDeep text-white font-bold text-xs sm:text-sm shadow-card hover:opacity-95">
+                <i class="fa-solid fa-play mr-1.5"></i> Vào phòng thi IELTS
+              </button>
+              <button onclick="navigateTo('ielts')" class="px-4 py-2.5 rounded-full bg-white text-ink font-bold text-xs sm:text-sm border-2 border-lavender/60 hover:border-lavenderDeep">
+                Xem kho đề (${appState.ieltsTests.length})
+              </button>
             </div>
           </div>
 
-          <!-- Quick Modules Grid -->
-          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-            <button onclick="navigateTo('basic')" class="text-left bg-white hover:border-mintDeep rounded-3xl border-2 border-mint/70 shadow-card p-5 group">
-              <div class="w-11 h-11 rounded-2xl bg-mint/60 flex items-center justify-center text-xl mb-3">🌱</div>
-              <div class="font-display font-bold text-base text-ink group-hover:text-mintDeep">Ngữ pháp & 12 Thì</div>
-              <p class="text-xs text-inkLight mt-1">Trọn bộ 12 thì + 8 chuyên đề ngữ pháp cốt lõi, tách riêng Lý thuyết & Bài Test.</p>
-            </button>
-            <button onclick="navigateTo('collocations')" class="text-left bg-white hover:border-lavenderDeep rounded-3xl border-2 border-lavender/80 shadow-card p-5 group">
-              <div class="w-11 h-11 rounded-2xl bg-lavender/65 flex items-center justify-center text-xl mb-3">✨</div>
-              <div class="font-display font-bold text-base text-ink group-hover:text-lavenderDeep">Collocation IELTS</div>
-              <p class="text-xs text-inkLight mt-1">${appState.collocationTopics.length} chủ đề (gồm Cơ bản & IELTS) — ${totalColPhrases} cụm Speaking & Writing kèm test lọc kỹ năng.</p>
-            </button>
-            <button onclick="navigateTo('ielts')" class="text-left bg-white hover:border-skyDeep rounded-3xl border-2 border-skyPastel shadow-card p-5 group">
-              <div class="w-11 h-11 rounded-2xl bg-skyPastel/70 flex items-center justify-center text-xl mb-3">📖</div>
-              <div class="font-display font-bold text-base text-ink group-hover:text-skyDeep">Luyện Đề IELTS</div>
-              <p class="text-xs text-inkLight mt-1">Chia đôi màn hình, bấm giờ, tô màu highlight, hiện dẫn chứng tự động & tự thêm đề riêng.</p>
-            </button>
-            <button onclick="navigateTo('flashcards')" class="text-left bg-white hover:border-blushDeep rounded-3xl border-2 border-blush/80 shadow-card p-5 group">
-              <div class="w-11 h-11 rounded-2xl bg-blush/55 flex items-center justify-center text-xl mb-3">🗂️</div>
-              <div class="font-display font-bold text-base text-ink group-hover:text-blushDeep">Flashcard Từ vựng</div>
-              <p class="text-xs text-inkLight mt-1">${appState.flashcardDecks.length} chủ đề (${appState.flashcardDecks.reduce((s, d) => s + d.words.length, 0)} từ vựng) • Lật thẻ 3D UK/US & 3 mục bài tập chống xem trộm.</p>
-            </button>
-          </div>
+          <!-- Section 1: Bài test IELTS mới nhất (3-column clean grid like DOL) -->
+          <section class="space-y-4">
+            <div class="flex items-end justify-between gap-2">
+              <div>
+                <h2 class="font-display text-xl sm:text-2xl font-bold text-ink">Bài test IELTS mới nhất</h2>
+                <p class="text-xs text-inkLight mt-0.5">Chọn đề để mở phòng làm bài toàn màn hình có bấm giờ, tô màu và soi dẫn chứng.</p>
+              </div>
+              <button onclick="navigateTo('ielts')" class="text-xs font-extrabold text-lavenderDeep hover:underline shrink-0">Xem tất cả →</button>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
+              ${featuredTests.map(t => renderIeltsTestCard(t, isGuest)).join('')}
+            </div>
+          </section>
 
-          <!-- Homework Section -->
-          <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-6">
+          <!-- Section 2: Các chuyên mục tự học -->
+          <section class="space-y-4">
+            <div>
+              <h2 class="font-display text-xl sm:text-2xl font-bold text-ink">Kho tự học theo kỹ năng</h2>
+              <p class="text-xs text-inkLight mt-0.5">Lộ trình nền tảng song song với luyện đề thực chiến.</p>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              <button onclick="navigateTo('basic')" class="text-left bg-white hover:border-mintDeep rounded-3xl border-2 border-mint/75 shadow-card p-5 group space-y-2">
+                <div class="flex items-center justify-between">
+                  <div class="w-11 h-11 rounded-2xl bg-mint/60 flex items-center justify-center text-xl">🌱</div>
+                  <span class="px-2.5 py-0.5 rounded-full bg-mint/45 text-mintDeep text-[11px] font-extrabold">${basicDone}/${appState.basicLessons.length} bài</span>
+                </div>
+                <div class="font-display font-bold text-base text-ink group-hover:text-mintDeep">Ngữ pháp & 12 Thì</div>
+                <p class="text-xs text-inkLight">12 thì tiếng Anh + 8 chuyên đề cốt lõi, tách riêng Lý thuyết & Bài Test.</p>
+              </button>
+
+              <button onclick="navigateTo('collocations')" class="text-left bg-white hover:border-lavenderDeep rounded-3xl border-2 border-lavender/85 shadow-card p-5 group space-y-2">
+                <div class="flex items-center justify-between">
+                  <div class="w-11 h-11 rounded-2xl bg-lavender/65 flex items-center justify-center text-xl">✨</div>
+                  <span class="px-2.5 py-0.5 rounded-full bg-lavender/45 text-lavenderDeep text-[11px] font-extrabold">${colDone}/${appState.collocationTopics.length} chủ đề</span>
+                </div>
+                <div class="font-display font-bold text-base text-ink group-hover:text-lavenderDeep">Collocation IELTS</div>
+                <p class="text-xs text-inkLight">${totalColPhrases} cụm từ Cơ bản → Band 8.5+ cho cả Speaking & Writing.</p>
+              </button>
+
+              <button onclick="navigateTo('flashcards')" class="text-left bg-white hover:border-blushDeep rounded-3xl border-2 border-blush/85 shadow-card p-5 group space-y-2">
+                <div class="flex items-center justify-between">
+                  <div class="w-11 h-11 rounded-2xl bg-blush/55 flex items-center justify-center text-xl">🗂️</div>
+                  <span class="px-2.5 py-0.5 rounded-full bg-blush/45 text-blushDeep text-[11px] font-extrabold">${totalFcWords} từ</span>
+                </div>
+                <div class="font-display font-bold text-base text-ink group-hover:text-blushDeep">Flashcard Từ vựng</div>
+                <p class="text-xs text-inkLight">${appState.flashcardDecks.length} chủ đề × 40 từ • Lật thẻ 3D UK/US & 3 mục bài tập chống xem trộm.</p>
+              </button>
+
+              <button onclick="navigateTo('notebook')" class="text-left bg-white hover:border-butterDeep rounded-3xl border-2 border-butter shadow-card p-5 group space-y-2">
+                <div class="flex items-center justify-between">
+                  <div class="w-11 h-11 rounded-2xl bg-butter/70 flex items-center justify-center text-xl">🔖</div>
+                  <span class="px-2.5 py-0.5 rounded-full bg-butter/65 text-butterDeep text-[11px] font-extrabold">${nbCount} mục</span>
+                </div>
+                <div class="font-display font-bold text-base text-ink group-hover:text-butterDeep">Sổ tay Lỗi sai</div>
+                <p class="text-xs text-inkLight">Tự động gom câu sai từ IELTS (${ieltsDone} đề), Ngữ pháp & Flashcard để ôn lại.</p>
+              </button>
+            </div>
+          </section>
+
+          <!-- Section 3: Homework -->
+          <section class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-6">
             <div class="flex items-center justify-between mb-4">
               <h2 class="font-display text-lg font-bold text-ink">📋 Bài tập gợi ý & Bài tập về nhà</h2>
               <span class="text-xs font-bold text-inkLight">${hwList.length} nhiệm vụ</span>
@@ -3289,12 +4088,12 @@
                     <div class="font-bold text-sm text-ink">${escapeHtml(h.title)}</div>
                     <div class="text-xs text-inkLight">${escapeHtml(h.className)} • Hạn: <strong>${escapeHtml(h.due || 'Linh hoạt')}</strong></div>
                   </div>
-                  <button onclick="openHomeworkTarget('${h.type}','${h.targetId}')" class="px-4 py-2 rounded-xl bg-lavenderDeep text-white font-bold text-xs self-start sm:self-auto">
+                  <button onclick="openHomeworkTarget('${h.type}','${h.targetId}')" class="px-4 py-2 rounded-full bg-lavenderDeep text-white font-bold text-xs self-start sm:self-auto">
                     Làm ngay →
                   </button>
                 </div>`).join('')}</div>`
             }
-          </div>
+          </section>
         </div>
       `;
     }
@@ -3307,8 +4106,7 @@
         appState.ui.basicQuizSubmitted = false;
         navigateTo('basic');
       } else if (type === 'ielts') {
-        selectIeltsTest(targetId);
-        navigateTo('ielts');
+        openIeltsTestRoom(targetId);
       } else if (type === 'flashcards') {
         appState.ui.fcDeckId = targetId;
         appState.ui.fcMode = 'learn';
@@ -3322,7 +4120,7 @@
     // =========================================================================
     function renderBasicView() {
       const isGuest = !!appState.currentUser?.isGuest;
-      const cat = appState.ui.basicCategory;
+      const cat = appState.ui.basicCategory || 'all';
       const q = (appState.ui.basicSearch || '').trim().toLowerCase();
       const filteredLessons = appState.basicLessons.filter(l => {
         const matchCat = cat === 'all' || l.category === cat;
@@ -3330,7 +4128,7 @@
         return matchCat && matchQ;
       });
       const lesson = appState.basicLessons.find(l => l.id === appState.ui.basicLessonId) || appState.basicLessons[0];
-      const subTab = appState.ui.basicSubTab;
+      const subTab = appState.ui.basicSubTab || 'theory';
 
       return `
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
@@ -3343,7 +4141,7 @@
 
             <div class="relative">
               <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-inkLight text-xs"></i>
-              <input type="text" value="${escapeHtml(appState.ui.basicSearch)}" oninput="setBasicSearch(this.value)" placeholder="Tìm thì hoặc chủ điểm ngữ pháp..." class="w-full pl-8 pr-3 py-2 rounded-xl bg-cream/80 border-2 border-lavender/45 focus:border-lavenderDeep focus:outline-none text-xs font-semibold" />
+              <input type="text" value="${escapeHtml(appState.ui.basicSearch || '')}" oninput="setBasicSearch(this.value)" placeholder="Tìm thì hoặc chủ điểm ngữ pháp..." class="w-full pl-8 pr-3 py-2 rounded-xl bg-cream/80 border-2 border-lavender/45 focus:border-lavenderDeep focus:outline-none text-xs font-semibold" />
             </div>
 
             <div class="grid grid-cols-3 gap-1.5 text-[11px] font-extrabold">
@@ -3423,7 +4221,7 @@
     }
 
     function renderBasicQuiz(lesson) {
-      const ans = appState.ui.basicQuizAnswers;
+      const ans = appState.ui.basicQuizAnswers || {};
       const submitted = appState.ui.basicQuizSubmitted;
       const answeredCount = Object.keys(ans).length;
       let score = 0;
@@ -3772,8 +4570,68 @@
     };
 
     // =========================================================================
-    // 12. IELTS READING VIEW (SPLIT SCREEN, TIMER, HIGHLIGHT, EVIDENCE, CUSTOM)
+    // 12. IELTS READING MODULE (LIBRARY + DOL-STYLE FULL-SCREEN FOCUSED ROOM)
     // =========================================================================
+    function getTestPassages(test) {
+      if (!test) return [];
+      if (Array.isArray(test.passages) && test.passages.length > 0) return test.passages;
+      const qs = (test.questions || []).map((q, idx) => ({ ...q, num: q.num || (idx + 1) }));
+      return [{
+        id: 'p1',
+        label: 'Passage 1',
+        title: test.title,
+        subtitle: test.subtitle || '',
+        paragraphs: test.paragraphs || [],
+        questionGroups: [{
+          title: `Questions 1 - ${qs.length}`,
+          instruction: 'Answer all questions based on the reading passage.',
+          questions: qs
+        }]
+      }];
+    }
+
+    function getPassageQuestions(passage) {
+      return (passage?.questionGroups || []).flatMap(g => g.questions || []);
+    }
+
+    function getAllTestQuestions(test) {
+      return getTestPassages(test).flatMap(p => getPassageQuestions(p));
+    }
+
+    function getTestQuestionCount(test) {
+      if (test.totalQuestions) return test.totalQuestions;
+      return getAllTestQuestions(test).reduce((sum, q) => sum + (q.points || 1), 0);
+    }
+
+    function getIeltsAnswerKey(pIdx, qId) {
+      return `${pIdx}:${qId}`;
+    }
+
+    function isIeltsQuestionAnswered(pIdx, q) {
+      const val = appState.ui.ieltsAnswers[getIeltsAnswerKey(pIdx, q.id)];
+      if (Array.isArray(val)) return val.length > 0;
+      return String(val || '').trim().length > 0;
+    }
+
+    function scoreIeltsQuestion(pIdx, q) {
+      const raw = appState.ui.ieltsAnswers[getIeltsAnswerKey(pIdx, q.id)];
+      if (q.type === 'multi') {
+        const picked = Array.isArray(raw) ? raw : [];
+        const expected = Array.isArray(q.answer) ? q.answer.map(x => String(x).toUpperCase()) : [];
+        let pts = 0;
+        picked.forEach(p => { if (expected.includes(String(p).toUpperCase())) pts++; });
+        const maxPts = q.points || expected.length || 2;
+        return { earned: Math.min(pts, maxPts), total: maxPts, fullCorrect: pts === maxPts && picked.length === maxPts };
+      }
+      const uVal = String(raw || '').trim().toLowerCase();
+      if (!uVal) return { earned: 0, total: 1, fullCorrect: false };
+      const accepts = Array.isArray(q.accept)
+        ? q.accept.map(x => String(x).trim().toLowerCase())
+        : [String(q.answer).trim().toLowerCase()];
+      const ok = accepts.includes(uVal);
+      return { earned: ok ? 1 : 0, total: 1, fullCorrect: ok };
+    }
+
     function formatTimer(sec) {
       const m = Math.floor(sec / 60);
       const s = sec % 60;
@@ -3785,164 +4643,465 @@
       appState.ui.ieltsTimerRunning = false;
     }
 
+    function startIeltsTimer() {
+      stopIeltsTimer();
+      appState.ui.ieltsTimerRunning = true;
+      ieltsTimerInterval = setInterval(() => {
+        if (appState.ui.ieltsSecondsLeft > 0) {
+          appState.ui.ieltsSecondsLeft--;
+          const el = document.getElementById('ielts-timer-display');
+          if (el) el.textContent = formatTimer(appState.ui.ieltsSecondsLeft);
+        } else {
+          stopIeltsTimer();
+          showToast('Hết giờ làm bài IELTS Reading! ⏰', 'warn');
+        }
+      }, 1000);
+    }
+
     window.toggleIeltsTimer = () => {
-      if (appState.ui.ieltsTimerRunning) {
-        stopIeltsTimer();
-      } else {
-        appState.ui.ieltsTimerRunning = true;
-        ieltsTimerInterval = setInterval(() => {
-          if (appState.ui.ieltsSecondsLeft > 0) {
-            appState.ui.ieltsSecondsLeft--;
-            const el = document.getElementById('ielts-timer-display');
-            if (el) el.textContent = formatTimer(appState.ui.ieltsSecondsLeft);
-          } else {
-            stopIeltsTimer();
-            showToast('Hết giờ làm bài IELTS Reading! ⏰', 'warn');
-          }
-        }, 1000);
-      }
+      if (appState.ui.ieltsTimerRunning) stopIeltsTimer();
+      else startIeltsTimer();
       renderView();
     };
 
-    window.selectIeltsTest = (id) => {
-      if (appState.currentUser?.isGuest && id !== 'ielts-1') {
-        openGuestLockModal('kho đề IELTS Reading');
+    window.openIeltsTestRoom = (id) => {
+      if (appState.currentUser?.isGuest && id !== 'vol8-test3' && id !== 'ielts-1') {
+        openGuestLockModal('trọn bộ đề IELTS Reading Full Test 40 câu');
         return;
       }
       stopIeltsTimer();
       const t = appState.ieltsTests.find(x => x.id === id) || appState.ieltsTests[0];
       appState.ui.ieltsTestId = t.id;
+      appState.ui.ieltsInRoom = true;
+      appState.ui.ieltsPassageIdx = 0;
       appState.ui.ieltsAnswers = {};
       appState.ui.ieltsSubmitted = false;
       appState.ui.ieltsSecondsLeft = (t.timeMinutes || 20) * 60;
+      appState.activeTab = 'ielts';
+      renderChrome();
+      renderView();
+      startIeltsTimer();
+      window.scrollTo({ top: 0 });
+    };
+
+    window.selectIeltsTest = (id) => openIeltsTestRoom(id);
+
+    window.exitIeltsRoom = () => {
+      const test = appState.ieltsTests.find(t => t.id === appState.ui.ieltsTestId);
+      const answeredAny = Object.keys(appState.ui.ieltsAnswers || {}).length > 0;
+      if (answeredAny && !appState.ui.ieltsSubmitted) {
+        openModal(`
+          <div class="text-center space-y-3">
+            <div class="text-3xl">⏸️</div>
+            <h3 class="font-display text-lg font-bold text-ink">Thoát khỏi phòng làm bài?</h3>
+            <p class="text-xs text-inkLight">Bài làm của <strong>${escapeHtml(test?.title || '')}</strong> chưa được nộp và sẽ bị xóa nếu bạn thoát ngay.</p>
+            <div class="flex gap-2 justify-center pt-2">
+              <button onclick="closeModal()" class="px-4 py-2 rounded-xl bg-creamSoft text-ink font-bold text-xs">Ở lại làm tiếp</button>
+              <button onclick="closeModal(); confirmExitIeltsRoom();" class="px-4 py-2 rounded-xl bg-blushDeep text-white font-bold text-xs">Thoát ra kho đề</button>
+            </div>
+          </div>
+        `);
+        return;
+      }
+      confirmExitIeltsRoom();
+    };
+
+    window.confirmExitIeltsRoom = () => {
+      stopIeltsTimer();
+      appState.ui.ieltsInRoom = false;
+      renderChrome();
       renderView();
     };
 
-    function renderIeltsView() {
+    window.switchIeltsPassage = (idx) => {
+      appState.ui.ieltsPassageIdx = idx;
+      renderView();
+      const left = document.getElementById('ielts-passage-box');
+      const right = document.getElementById('ielts-right-pane');
+      if (left) left.scrollTop = 0;
+      if (right) right.scrollTop = 0;
+    };
+
+    window.toggleIeltsDarkMode = () => {
+      appState.ui.ieltsDarkMode = !appState.ui.ieltsDarkMode;
+      renderView();
+    };
+
+    window.cycleIeltsFontSize = () => {
+      const sizes = [14, 15, 17, 19];
+      const next = sizes[(sizes.indexOf(appState.ui.ieltsFontSize) + 1) % sizes.length];
+      appState.ui.ieltsFontSize = next;
+      renderView();
+    };
+
+    window.scrollToIeltsQuestion = (qId) => {
+      const el = document.getElementById('ielts-q-card-' + qId);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+
+    window.startSplitResize = (e) => {
+      e.preventDefault();
+      const container = document.getElementById('ielts-split-container');
+      const leftPane = document.getElementById('ielts-left-pane');
+      const resizer = document.getElementById('ielts-resizer');
+      if (!container || !leftPane) return;
+      resizer?.classList.add('dragging');
+      const onMove = (ev) => {
+        const clientX = ev.touches ? ev.touches[0].clientX : ev.clientX;
+        const rect = container.getBoundingClientRect();
+        let pct = ((clientX - rect.left) / rect.width) * 100;
+        pct = Math.max(30, Math.min(70, pct));
+        appState.ui.ieltsLeftPct = pct;
+        leftPane.style.width = pct + '%';
+      };
+      const onUp = () => {
+        resizer?.classList.remove('dragging');
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+        window.removeEventListener('touchmove', onMove);
+        window.removeEventListener('touchend', onUp);
+      };
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+      window.addEventListener('touchmove', onMove);
+      window.addEventListener('touchend', onUp);
+    };
+
+    function renderIeltsLibraryView() {
       const isGuest = !!appState.currentUser?.isGuest;
-      const test = appState.ieltsTests.find(t => t.id === appState.ui.ieltsTestId) || appState.ieltsTests[0];
-      const submitted = appState.ui.ieltsSubmitted;
-      const ans = appState.ui.ieltsAnswers;
-      let score = 0;
-      if (submitted) {
-        test.questions.forEach(q => {
-          const userVal = String(ans[q.id] || '').trim().toLowerCase();
-          if (userVal && userVal === String(q.answer).trim().toLowerCase()) score++;
-        });
-      }
+      const filter = appState.ui.ieltsFilter || 'all';
+      const searchQ = (appState.ui.ieltsSearch || '').trim().toLowerCase();
+      const list = appState.ieltsTests.filter(t => {
+        const pCount = getTestPassages(t).length;
+        const matchFilter = filter === 'all'
+          || (filter === 'full' && pCount >= 3 && !t.isCustom)
+          || (filter === 'mini' && pCount < 3 && !t.isCustom)
+          || (filter === 'custom' && t.isCustom);
+        const matchQ = !searchQ || t.title.toLowerCase().includes(searchQ) || (t.subtitle || '').toLowerCase().includes(searchQ);
+        return matchFilter && matchQ;
+      });
 
       return `
-        <div class="space-y-5">
-          <!-- Test Selector Bar -->
-          <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
-            <div class="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 md:pb-0">
-              ${appState.ieltsTests.map((t, idx) => {
-                const locked = isGuest && t.id !== 'ielts-1';
-                const active = t.id === test.id;
-                const sc = appState.progress.ieltsScores[t.id];
-                return `<button onclick="selectIeltsTest('${t.id}')" class="px-3.5 py-2 rounded-2xl text-xs font-extrabold border-2 shrink-0 ${active ? 'bg-skyPastel/60 border-skyDeep text-ink' : 'bg-cream/70 border-transparent text-inkLight hover:border-lavender'}">
-                  ${locked ? '🔒 ' : ''}${t.isCustom ? '⭐ ' : ''}Đề ${idx + 1}: ${escapeHtml(t.title.slice(0, 26))}${t.title.length > 26 ? '…' : ''}
-                  ${sc ? `<span class="ml-1 text-mintDeep">(${sc.score}/${sc.total})</span>` : ''}
-                </button>`;
-              }).join('')}
+        <div class="space-y-6">
+          <div class="rounded-3xl bg-gradient-to-r from-skyPastel/65 via-lavender/50 to-blush/45 border-2 border-white shadow-soft p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <span class="inline-block px-3 py-0.5 rounded-full bg-white/85 text-skyDeep text-[11px] font-extrabold mb-1.5">📖 IELTS Academic Reading Online</span>
+              <h1 class="font-display text-2xl sm:text-3xl font-bold text-ink">Kho Đề Luyện Thi IELTS (${appState.ieltsTests.length} đề)</h1>
+              <p class="text-xs sm:text-sm text-inkLight mt-1">Giao diện phòng thi thật: chia đôi màn hình kéo chỉnh tự do, bút tô màu, Dark Mode dịu mắt & soi dẫn chứng tức thì.</p>
             </div>
-
-            <!-- Timer & Highlight Controls -->
-            <div class="flex items-center gap-2 shrink-0">
-              <div class="px-3 py-1.5 rounded-xl bg-creamSoft border border-lavender/50 font-mono font-extrabold text-sm text-ink flex items-center gap-1.5">
-                <span>⏱️</span><span id="ielts-timer-display">${formatTimer(appState.ui.ieltsSecondsLeft)}</span>
-              </div>
-              <button onclick="toggleIeltsTimer()" class="px-3 py-1.5 rounded-xl ${appState.ui.ieltsTimerRunning ? 'bg-blush/60 text-blushDeep' : 'bg-mint/60 text-mintDeep'} font-bold text-xs">
-                ${appState.ui.ieltsTimerRunning ? 'Tạm dừng' : 'Bấm giờ'}
+            ${(appState.currentUser?.isSuperAdmin || appState.currentUser?.role === 'teacher') ? `
+              <button onclick="appState.ui.teacherSubTab='import_ielts'; appState.viewMode='teacher'; navigateTo('teacher');" class="px-5 py-2.5 rounded-full bg-lavenderDeep text-white font-bold text-xs sm:text-sm shadow-card shrink-0 self-start md:self-auto">
+                + Tự nhập Đề IELTS
               </button>
-              ${(appState.currentUser?.isSuperAdmin || appState.currentUser?.role === 'teacher') ? `
-                <button onclick="appState.ui.teacherSubTab='import_ielts'; appState.viewMode='teacher'; navigateTo('teacher');" class="px-3 py-1.5 rounded-xl bg-lavender/45 text-lavenderDeep font-bold text-xs">
-                  + Nhập đề riêng
-                </button>
-              ` : ''}
+            ` : ''}
+          </div>
+
+          <!-- Filter & Search Bar -->
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex flex-wrap gap-1.5 text-xs font-extrabold">
+              <button onclick="appState.ui.ieltsFilter='all'; renderView();" class="px-3.5 py-2 rounded-full ${filter === 'all' ? 'bg-ink text-white' : 'bg-white border border-creamSoft text-inkLight'}">Tất cả (${appState.ieltsTests.length})</button>
+              <button onclick="appState.ui.ieltsFilter='full'; renderView();" class="px-3.5 py-2 rounded-full ${filter === 'full' ? 'bg-lavenderDeep text-white' : 'bg-white border border-creamSoft text-inkLight'}">Full Test 40 câu</button>
+              <button onclick="appState.ui.ieltsFilter='mini'; renderView();" class="px-3.5 py-2 rounded-full ${filter === 'mini' ? 'bg-skyDeep text-white' : 'bg-white border border-creamSoft text-inkLight'}">Luyện nhanh (1 Passage)</button>
+              <button onclick="appState.ui.ieltsFilter='custom'; renderView();" class="px-3.5 py-2 rounded-full ${filter === 'custom' ? 'bg-butterDeep text-white' : 'bg-white border border-creamSoft text-inkLight'}">⭐ Đề tự nhập</button>
+            </div>
+            <div class="relative sm:w-64">
+              <i class="fa-solid fa-magnifying-glass absolute left-3.5 top-2.5 text-inkLight text-xs"></i>
+              <input type="text" value="${escapeHtml(appState.ui.ieltsSearch)}" oninput="appState.ui.ieltsSearch=this.value; renderView();" placeholder="Tìm tên đề IELTS..." class="w-full pl-9 pr-3 py-2 rounded-full bg-white border-2 border-lavender/50 focus:border-lavenderDeep focus:outline-none text-xs font-semibold" />
             </div>
           </div>
 
-          <!-- Split Screen Reading & Questions -->
-          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            <!-- Left Passage -->
-            <div class="lg:col-span-7 bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 sm:p-6 space-y-4">
-              <div class="flex flex-wrap items-center justify-between gap-2 border-b-2 border-creamSoft pb-3">
-                <div>
-                  <span class="px-2.5 py-0.5 rounded-full bg-skyPastel/65 text-skyDeep text-[11px] font-extrabold">${escapeHtml(test.level || 'Academic')}</span>
-                  <h2 class="font-display text-xl font-bold text-ink mt-1">${escapeHtml(test.title)}</h2>
-                  <p class="text-xs text-inkLight">${escapeHtml(test.subtitle || '')}</p>
-                </div>
-                <!-- Highlight Toolbar -->
-                <div class="flex items-center gap-1.5 bg-cream/80 p-1.5 rounded-xl border border-creamSoft">
-                  <span class="text-[11px] font-bold text-inkLight px-1">Tô màu:</span>
-                  <button onclick="highlightSelectedPassageText('hl-yellow')" class="w-6 h-6 rounded-lg bg-[#FEF08A] border border-butterDeep/40" title="Tô vàng đoạn đang bôi đen"></button>
-                  <button onclick="highlightSelectedPassageText('hl-pink')" class="w-6 h-6 rounded-lg bg-[#FBCFE8] border border-blushDeep/40" title="Tô hồng đoạn đang bôi đen"></button>
-                  <button onclick="highlightSelectedPassageText('hl-mint')" class="w-6 h-6 rounded-lg bg-[#A7F3D0] border border-mintDeep/40" title="Tô xanh đoạn đang bôi đen"></button>
-                </div>
-              </div>
-              <div id="ielts-passage-box" class="space-y-4 text-sm sm:text-[15px] leading-relaxed text-ink max-h-[620px] overflow-y-auto pr-2">
-                ${test.paragraphs.map((p, idx) => `
-                  <p class="leading-7"><strong class="inline-block w-6 h-6 text-center rounded-lg bg-lavender/40 text-lavenderDeep text-xs mr-1.5">${String.fromCharCode(65 + idx)}</strong> ${p.text}</p>
-                `).join('')}
+          <!-- 3-Column Test Grid -->
+          ${list.length === 0
+            ? '<div class="bg-white rounded-3xl border-2 border-creamSoft p-10 text-center text-sm font-bold text-inkLight">Chưa có đề nào khớp với bộ lọc hiện tại.</div>'
+            : `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">${list.map(t => renderIeltsTestCard(t, isGuest)).join('')}</div>`
+          }
+        </div>
+      `;
+    }
+
+    function renderIeltsQuestionCard(q, pIdx, submitted, dark) {
+      const key = getIeltsAnswerKey(pIdx, q.id);
+      const uVal = appState.ui.ieltsAnswers[key];
+      const sc = submitted ? scoreIeltsQuestion(pIdx, q) : null;
+      const borderCls = submitted
+        ? (sc.fullCorrect ? 'border-mintDeep/70 bg-mint/15' : 'border-blushDeep/70 bg-blush/15')
+        : (dark ? 'room-card border-2' : 'bg-cream/55 border-2 border-creamSoft');
+
+      const numBadge = `<span class="inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-lg bg-lavender/45 text-lavenderDeep font-extrabold text-xs mr-1.5">${escapeHtml(String(q.num))}</span>`;
+
+      let inputHtml = '';
+      if (q.type === 'fill') {
+        const strVal = String(uVal || '');
+        const inlineField = `<input ${submitted ? 'disabled' : ''} type="text" value="${escapeHtml(strVal)}" oninput="setIeltsAnswer('${pIdx}','${q.id}', this.value)" placeholder="..." class="room-input inline-block w-36 sm:w-44 mx-1 px-2.5 py-1 rounded-xl border-2 border-lavender/70 bg-white text-xs sm:text-sm font-extrabold text-lavenderDeep focus:outline-none focus:border-lavenderDeep align-baseline" />`;
+        const promptHtml = q.prompt.includes('___')
+          ? escapeHtml(q.prompt).replace(/_{3,}/, inlineField)
+          : `${escapeHtml(q.prompt)} ${inlineField}`;
+        inputHtml = `<div class="text-xs sm:text-sm font-semibold leading-8">${numBadge}${promptHtml}</div>`;
+      } else if (q.type === 'tfng' || q.type === 'ynng') {
+        const opts = q.type === 'ynng' ? ['YES', 'NO', 'NOT GIVEN'] : ['TRUE', 'FALSE', 'NOT GIVEN'];
+        inputHtml = `
+          <div class="text-xs sm:text-sm font-bold leading-relaxed">${numBadge}${escapeHtml(q.prompt)}</div>
+          <div class="grid grid-cols-3 gap-2 pt-1">
+            ${opts.map(opt => `
+              <button ${submitted ? 'disabled' : ''} onclick="setIeltsAnswer('${pIdx}','${q.id}','${opt}')" class="room-btn py-2 rounded-xl border-2 text-[11px] font-extrabold ${uVal === opt ? '!bg-lavenderDeep !border-lavenderDeep !text-white shadow-sm' : 'bg-white border-creamSoft text-inkLight hover:border-lavender'}">${opt}</button>
+            `).join('')}
+          </div>
+        `;
+      } else if (q.type === 'mcq') {
+        inputHtml = `
+          <div class="text-xs sm:text-sm font-bold leading-relaxed">${numBadge}${escapeHtml(q.prompt)}</div>
+          <div class="space-y-1.5 pt-1">
+            ${(q.options || []).map((opt, oi) => {
+              const letter = opt.match(/^([A-D])\./)?.[1] || String.fromCharCode(65 + oi);
+              const selected = uVal === letter || uVal === opt;
+              return `<button ${submitted ? 'disabled' : ''} onclick="setIeltsAnswer('${pIdx}','${escapeJsInAttr(q.id)}','${escapeJsInAttr(letter)}')" class="room-btn w-full text-left px-3.5 py-2 rounded-xl border-2 text-xs sm:text-sm font-bold ${selected ? '!bg-lavenderDeep !border-lavenderDeep !text-white shadow-sm' : 'bg-white border-creamSoft text-ink hover:border-lavender'}">${escapeHtml(opt)}</button>`;
+            }).join('')}
+          </div>
+        `;
+      } else if (q.type === 'multi') {
+        const pickedArr = Array.isArray(uVal) ? uVal : [];
+        const maxSel = q.maxSelect || 2;
+        inputHtml = `
+          <div class="text-xs sm:text-sm font-bold leading-relaxed">${numBadge}${escapeHtml(q.prompt)} <span class="text-[11px] font-extrabold text-lavenderDeep">(Chọn ${maxSel} đáp án)</span></div>
+          <div class="space-y-1.5 pt-1">
+            ${(q.options || []).map((opt, oi) => {
+              const letter = opt.match(/^([A-H])\./)?.[1] || String.fromCharCode(65 + oi);
+              const selected = pickedArr.includes(letter);
+              return `<button ${submitted ? 'disabled' : ''} onclick="toggleIeltsMultiAnswer('${pIdx}','${escapeJsInAttr(q.id)}','${letter}',${maxSel})" class="room-btn w-full text-left px-3.5 py-2 rounded-xl border-2 text-xs sm:text-sm font-bold flex items-center gap-2 ${selected ? '!bg-lavenderDeep !border-lavenderDeep !text-white shadow-sm' : 'bg-white border-creamSoft text-ink hover:border-lavender'}">
+                <span class="w-4 h-4 rounded border flex items-center justify-center text-[10px] shrink-0 ${selected ? 'bg-white text-lavenderDeep border-white' : 'border-inkLight'}">${selected ? '✓' : ''}</span>
+                <span>${escapeHtml(opt)}</span>
+              </button>`;
+            }).join('')}
+          </div>
+        `;
+      } else if (q.type === 'match') {
+        const opts = q.options || ['A', 'B', 'C', 'D'];
+        inputHtml = `
+          <div class="text-xs sm:text-sm font-bold leading-relaxed">${numBadge}${escapeHtml(q.prompt)}</div>
+          <div class="flex flex-wrap gap-1.5 pt-1">
+            ${opts.map(opt => `
+              <button ${submitted ? 'disabled' : ''} onclick="setIeltsAnswer('${pIdx}','${escapeJsInAttr(q.id)}','${escapeJsInAttr(opt)}')" class="room-btn min-w-[36px] px-2.5 py-1.5 rounded-xl border-2 text-xs font-extrabold ${uVal === opt ? '!bg-lavenderDeep !border-lavenderDeep !text-white shadow-sm' : 'bg-white border-creamSoft text-inkLight hover:border-lavender'}">${escapeHtml(opt)}</button>
+            `).join('')}
+          </div>
+        `;
+      }
+
+      const answerDisplay = Array.isArray(q.answer) ? q.answer.join(', ') : q.answer;
+      return `
+        <div id="ielts-q-card-${q.id}" class="p-3.5 rounded-2xl ${borderCls} space-y-2 transition">
+          ${inputHtml}
+          ${submitted ? `
+            <div class="room-card text-xs p-2.5 rounded-xl bg-white/90 border border-creamSoft space-y-1">
+              <div><strong>Đáp án chuẩn:</strong> <span class="text-mintDeep font-extrabold">${escapeHtml(String(answerDisplay))}</span> ${q.type === 'multi' ? `<span class="text-inkLight">(${sc.earned}/${sc.total} điểm)</span>` : ''}</div>
+              ${q.explain ? `<div class="room-muted text-inkLight">${escapeHtml(q.explain)}</div>` : ''}
+              <button onclick="locateIeltsEvidence('${q.id}')" class="mt-1 px-2.5 py-1 rounded-lg bg-butter/75 text-butterDeep font-bold text-[11px]">🔍 Soi dẫn chứng</button>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    function renderIeltsView() {
+      if (!appState.ui.ieltsInRoom) return renderIeltsLibraryView();
+
+      const test = appState.ieltsTests.find(t => t.id === appState.ui.ieltsTestId) || appState.ieltsTests[0];
+      const passages = getTestPassages(test);
+      const pIdx = Math.min(appState.ui.ieltsPassageIdx || 0, passages.length - 1);
+      const passage = passages[pIdx];
+      const pQuestions = getPassageQuestions(passage);
+      const submitted = appState.ui.ieltsSubmitted;
+      const dark = appState.ui.ieltsDarkMode;
+      const fontSize = appState.ui.ieltsFontSize || 15;
+
+      const pAnswered = pQuestions.filter(q => isIeltsQuestionAnswered(pIdx, q)).length;
+      let totalEarned = 0;
+      let totalPossible = 0;
+      if (submitted) {
+        passages.forEach((p, idx) => {
+          getPassageQuestions(p).forEach(q => {
+            const sc = scoreIeltsQuestion(idx, q);
+            totalEarned += sc.earned;
+            totalPossible += sc.total;
+          });
+        });
+      }
+
+      const isLastPassage = pIdx >= passages.length - 1;
+
+      return `
+        <div class="ielts-room ${dark ? 'ielts-dark' : 'bg-cream'} h-screen flex flex-col overflow-hidden">
+          <!-- Focused Top Bar (DOL Screenshot 2 layout, Pastel theme) -->
+          <div class="room-topbar bg-white border-b-2 border-creamSoft px-3 sm:px-5 py-2.5 flex items-center justify-between gap-2 shrink-0">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <button onclick="exitIeltsRoom()" title="Thoát phòng làm bài" class="room-btn w-9 h-9 rounded-xl bg-creamSoft hover:bg-blush/50 text-ink flex items-center justify-center shrink-0">
+                <i class="fa-solid fa-xmark"></i>
+              </button>
+              <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-blush/75 via-butter/65 to-mint/75 flex items-center justify-center text-sm shrink-0">🌸</div>
+              <div class="min-w-0">
+                <div class="font-display font-bold text-xs sm:text-sm truncate">${escapeHtml(test.title)}</div>
+                <div class="room-muted text-[11px] font-bold text-lavenderDeep truncate">Đang làm ${escapeHtml(passage.label)}${submitted ? ` • Kết quả: ${totalEarned}/${totalPossible}` : ''}</div>
               </div>
             </div>
 
-            <!-- Right Questions -->
-            <div class="lg:col-span-5 bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 space-y-4 max-h-[730px] overflow-y-auto">
-              <div class="flex items-center justify-between border-b-2 border-creamSoft pb-3">
-                <h3 class="font-display font-bold text-lg text-ink">📝 Câu hỏi (${test.questions.length})</h3>
-                ${submitted ? `<span class="px-3 py-1 rounded-full bg-mint/60 text-mintDeep text-xs font-extrabold">Đúng ${score}/${test.questions.length}</span>` : ''}
+            <!-- Center Countdown Timer -->
+            <button onclick="toggleIeltsTimer()" title="Bấm để tạm dừng / tiếp tục đếm giờ" class="room-btn px-3 sm:px-4 py-1.5 rounded-full bg-creamSoft border border-lavender/50 font-mono font-extrabold text-xs sm:text-sm flex items-center gap-1.5 shrink-0">
+              <i class="fa-regular fa-clock text-lavenderDeep"></i>
+              <span id="ielts-timer-display">${formatTimer(appState.ui.ieltsSecondsLeft)}</span>
+              <span class="text-[10px] opacity-70">${appState.ui.ieltsTimerRunning ? '⏸' : '▶'}</span>
+            </button>
+
+            <!-- Right Controls: Font Size Aa, Highlight Colors, Dark Mode -->
+            <div class="flex items-center gap-1.5 shrink-0">
+              <button onclick="cycleIeltsFontSize()" title="Đổi cỡ chữ bài đọc" class="room-btn px-2.5 h-9 rounded-xl bg-creamSoft font-extrabold text-xs">Aa</button>
+              <div class="hidden sm:flex items-center gap-1 px-2 h-9 rounded-xl bg-creamSoft/80 border border-lavender/30">
+                <button onclick="highlightSelectedPassageText('hl-yellow')" class="w-5 h-5 rounded-md bg-[#FEF08A] border border-butterDeep/40" title="Tô vàng chữ đang bôi đen"></button>
+                <button onclick="highlightSelectedPassageText('hl-pink')" class="w-5 h-5 rounded-md bg-[#FBCFE8] border border-blushDeep/40" title="Tô hồng chữ đang bôi đen"></button>
+                <button onclick="highlightSelectedPassageText('hl-mint')" class="w-5 h-5 rounded-md bg-[#A7F3D0] border border-mintDeep/40" title="Tô xanh chữ đang bôi đen"></button>
               </div>
+              <button onclick="toggleIeltsDarkMode()" title="Chuyển Sáng Pastel / Tối dịu mắt" class="room-btn w-9 h-9 rounded-xl bg-lavender/35 text-lavenderDeep flex items-center justify-center text-sm">
+                <i class="fa-solid ${dark ? 'fa-sun text-butterDeep' : 'fa-moon'}"></i>
+              </button>
+            </div>
+          </div>
 
-              <div class="space-y-3.5">
-                ${test.questions.map((q, idx) => {
-                  const uVal = ans[q.id] || '';
-                  const isCorrect = submitted && String(uVal).trim().toLowerCase() === String(q.answer).trim().toLowerCase();
-                  return `
-                    <div class="p-3.5 rounded-2xl border-2 ${submitted ? (isCorrect ? 'bg-mint/15 border-mintDeep/60' : 'bg-blush/15 border-blushDeep/60') : 'bg-cream/60 border-creamSoft'} space-y-2">
-                      <div class="text-xs sm:text-sm font-bold text-ink">Q${idx + 1}. ${escapeHtml(q.prompt)}</div>
-                      ${q.type === 'tfng' ? `
-                        <div class="grid grid-cols-3 gap-1.5">
-                          ${['TRUE', 'FALSE', 'NOT GIVEN'].map(opt => `
-                            <button ${submitted ? 'disabled' : ''} onclick="setIeltsAnswer('${q.id}', '${opt}')" class="py-2 rounded-xl border-2 text-[11px] font-extrabold ${uVal === opt ? 'bg-lavender/50 border-lavenderDeep text-lavenderDeep' : 'bg-white border-creamSoft text-inkLight'}">${opt}</button>
-                          `).join('')}
-                        </div>
-                      ` : q.type === 'mcq' ? `
-                        <div class="space-y-1.5">
-                          ${(q.options || []).map(opt => `
-                            <button ${submitted ? 'disabled' : ''} onclick="setIeltsAnswer('${escapeJsInAttr(q.id)}', '${escapeJsInAttr(opt)}')" class="w-full text-left px-3 py-2 rounded-xl border-2 text-xs font-bold ${uVal === opt ? 'bg-lavender/45 border-lavenderDeep text-lavenderDeep' : 'bg-white border-creamSoft text-ink'}">${escapeHtml(opt)}</button>
-                          `).join('')}
-                        </div>
-                      ` : `
-                        <input ${submitted ? 'disabled' : ''} type="text" value="${escapeHtml(uVal)}" oninput="setIeltsAnswer('${q.id}', this.value)" placeholder="Nhập đáp án..." class="w-full px-3 py-2 rounded-xl border-2 border-lavender/50 bg-white text-xs font-bold focus:outline-none focus:border-lavenderDeep" />
-                      `}
+          <!-- Split-Screen Reading & Questions -->
+          <div id="ielts-split-container" class="flex-1 flex flex-col lg:flex-row overflow-hidden">
+            <!-- Left Passage Pane -->
+            <div id="ielts-left-pane" style="width: ${window.innerWidth >= 1024 ? appState.ui.ieltsLeftPct + '%' : '100%'}" class="room-pane bg-white lg:h-full h-1/2 overflow-y-auto p-5 sm:p-7 border-b-2 lg:border-b-0 lg:border-r border-creamSoft">
+              <div class="max-w-3xl mx-auto space-y-4">
+                <div class="space-y-1 pb-2 border-b border-lavender/30">
+                  <h1 class="font-display text-xl sm:text-2xl font-bold leading-snug">${escapeHtml(passage.title)}</h1>
+                  ${passage.subtitle ? `<p class="room-muted text-xs sm:text-sm italic text-inkLight">${escapeHtml(passage.subtitle)}</p>` : ''}
+                </div>
+                <div id="ielts-passage-box" style="font-size:${fontSize}px" class="space-y-4 leading-7">
+                  ${(passage.paragraphs || []).map((p, idx) => `
+                    <p class="leading-[1.8]">
+                      ${p.label ? `<strong class="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-lavender/45 text-lavenderDeep text-xs mr-2 align-middle">${escapeHtml(p.label)}</strong>` : (passages.length === 1 ? `<strong class="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-lavender/45 text-lavenderDeep text-xs mr-2 align-middle">${String.fromCharCode(65 + idx)}</strong>` : '')}
+                      ${p.text}
+                    </p>
+                  `).join('')}
+                </div>
+              </div>
+            </div>
 
-                      ${submitted ? `
-                        <div class="text-xs bg-white/90 p-2.5 rounded-xl space-y-1 border border-creamSoft">
-                          <div><strong>Đáp án chuẩn:</strong> <span class="text-mintDeep font-extrabold">${escapeHtml(q.answer)}</span></div>
-                          ${q.explain ? `<div class="text-inkLight">${escapeHtml(q.explain)}</div>` : ''}
-                          <button onclick="locateIeltsEvidence('${q.id}')" class="mt-1 px-2.5 py-1 rounded-lg bg-butter/70 text-butterDeep font-bold text-[11px]">🔍 Soi dẫn chứng trong bài</button>
-                        </div>
-                      ` : ''}
+            <!-- Draggable Resizer (Desktop) -->
+            <div id="ielts-resizer" onmousedown="startSplitResize(event)" ontouchstart="startSplitResize(event)" class="split-resizer hidden lg:flex items-center justify-center bg-lavender/20 shrink-0" title="Kéo để chỉnh tỷ lệ màn hình">
+              <div class="w-1 h-10 rounded-full bg-lavenderDeep/40"></div>
+            </div>
+
+            <!-- Right Questions Pane -->
+            <div id="ielts-right-pane" class="room-pane flex-1 lg:h-full h-1/2 overflow-y-auto p-5 sm:p-6 bg-cream/60">
+              <div class="max-w-2xl mx-auto space-y-6 pb-8">
+                ${submitted ? `
+                  <div class="p-4 rounded-2xl bg-gradient-to-r from-mint/45 to-skyPastel/45 border-2 border-mintDeep/50 flex flex-wrap items-center justify-between gap-2 text-ink">
+                    <div>
+                      <div class="text-xs font-extrabold text-mintDeep">🎉 KẾT QUẢ BÀI LÀM</div>
+                      <div class="font-display text-xl font-bold">Đúng ${totalEarned} / ${totalPossible} câu</div>
                     </div>
-                  `;
-                }).join('')}
-              </div>
+                    <button onclick="openIeltsTestRoom('${escapeJsInAttr(test.id)}')" class="px-4 py-2 rounded-full bg-white text-ink font-extrabold text-xs shadow-sm">🔄 Làm lại đề</button>
+                  </div>
+                ` : ''}
 
-              <div class="pt-2 flex gap-2 justify-end">
-                ${!submitted
-                  ? `<button data-sparkle="1" onclick="submitIeltsTest()" class="w-full py-3 rounded-2xl bg-gradient-to-r from-mintDeep to-skyDeep text-white font-bold text-sm shadow-card">Nộp bài IELTS & Xem dẫn chứng</button>`
-                  : `<button onclick="selectIeltsTest('${test.id}')" class="w-full py-2.5 rounded-2xl bg-butter/80 text-butterDeep font-bold text-sm">🔄 Làm lại đề này</button>`
-                }
+                ${(passage.questionGroups || []).map(g => `
+                  <div class="space-y-3">
+                    <div class="space-y-1.5">
+                      <span class="inline-block px-3.5 py-1 rounded-full bg-blush/65 text-blushDeep font-extrabold text-xs">${escapeHtml(g.title)}</span>
+                      <p class="room-muted text-xs sm:text-sm font-semibold text-inkLight">${escapeHtml(g.instruction)}</p>
+                    </div>
+                    ${g.boxOptions ? `
+                      <div class="room-card p-3.5 rounded-2xl bg-white border-2 border-lavender/50 space-y-1 text-xs sm:text-sm">
+                        ${g.boxTitle ? `<div class="font-display font-bold text-lavenderDeep mb-1">${escapeHtml(g.boxTitle)}</div>` : ''}
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          ${g.boxOptions.map(opt => `<div class="font-semibold">${escapeHtml(opt)}</div>`).join('')}
+                        </div>
+                      </div>
+                    ` : ''}
+                    <div class="space-y-3">
+                      ${(g.questions || []).map(q => renderIeltsQuestionCard(q, pIdx, submitted, dark)).join('')}
+                    </div>
+                  </div>
+                `).join('')}
               </div>
+            </div>
+          </div>
+
+          <!-- Fixed Bottom Question Navigator Bar (DOL Screenshot 2) -->
+          <div class="room-bottombar bg-white border-t-2 border-creamSoft px-3 sm:px-5 py-2.5 flex items-center justify-between gap-3 shrink-0">
+            <!-- Left Progress -->
+            <div class="hidden sm:block shrink-0">
+              <div class="font-display font-bold text-xs">${escapeHtml(passage.label)}</div>
+              <div class="room-muted text-[11px] font-bold text-inkLight">Đã làm ${pAnswered} / ${pQuestions.length}</div>
+            </div>
+
+            <!-- Center Passage Pills + Question Numbers -->
+            <div class="flex-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
+              ${passages.map((p, idx) => {
+                const isCur = idx === pIdx;
+                if (!isCur) {
+                  return `<button onclick="switchIeltsPassage(${idx})" class="room-btn px-2.5 py-1.5 rounded-xl bg-creamSoft text-inkLight text-[11px] font-extrabold shrink-0 hover:border-lavenderDeep border border-transparent">P${idx + 1}</button>`;
+                }
+                return `
+                  <span class="px-2.5 py-1 rounded-xl bg-lavender/45 text-lavenderDeep text-[10px] font-extrabold uppercase shrink-0">${escapeHtml(p.label)}</span>
+                  ${getPassageQuestions(p).map(q => {
+                    const answered = isIeltsQuestionAnswered(idx, q);
+                    let cls = 'room-btn bg-creamSoft text-inkLight border-transparent';
+                    if (submitted) {
+                      const sc = scoreIeltsQuestion(idx, q);
+                      cls = sc.fullCorrect ? '!bg-mintDeep !text-white !border-mintDeep' : '!bg-blushDeep !text-white !border-blushDeep';
+                    } else if (answered) {
+                      cls = '!bg-lavenderDeep !text-white !border-lavenderDeep shadow-sm';
+                    }
+                    return `<button onclick="scrollToIeltsQuestion('${q.id}')" class="min-w-[28px] h-7 px-1.5 rounded-full border text-[11px] font-extrabold shrink-0 ${cls}">${escapeHtml(String(q.num))}</button>`;
+                  }).join('')}
+                `;
+              }).join('')}
+            </div>
+
+            <!-- Right Primary Action -->
+            <div class="flex items-center gap-2 shrink-0">
+              ${!isLastPassage ? `
+                <button onclick="switchIeltsPassage(${pIdx + 1})" class="px-4 py-2 rounded-full bg-gradient-to-r from-blushDeep to-lavenderDeep text-white font-extrabold text-xs shadow-sm">
+                  Passage ${pIdx + 2} →
+                </button>
+                ${!submitted ? `<button onclick="submitIeltsTest()" class="hidden md:inline-block px-3.5 py-2 rounded-full bg-mint/60 text-mintDeep font-extrabold text-xs">Nộp bài</button>` : ''}
+              ` : (
+                !submitted
+                  ? `<button data-sparkle="1" onclick="submitIeltsTest()" class="px-5 py-2 rounded-full bg-gradient-to-r from-mintDeep to-skyDeep text-white font-extrabold text-xs shadow-sm">Nộp bài →</button>`
+                  : `<button onclick="openIeltsTestRoom('${escapeJsInAttr(test.id)}')" class="px-4 py-2 rounded-full bg-butter/85 text-butterDeep font-extrabold text-xs">🔄 Làm lại</button>`
+              )}
             </div>
           </div>
         </div>
       `;
     }
 
-    window.setIeltsAnswer = (qId, val) => { appState.ui.ieltsAnswers[qId] = val; if (!document.activeElement || document.activeElement.tagName !== 'INPUT') renderView(); };
+    window.setIeltsAnswer = (pIdx, qId, val) => {
+      appState.ui.ieltsAnswers[getIeltsAnswerKey(pIdx, qId)] = val;
+      if (!document.activeElement || document.activeElement.tagName !== 'INPUT') {
+        renderView();
+      } else {
+        const test = appState.ieltsTests.find(t => t.id === appState.ui.ieltsTestId);
+        const passages = getTestPassages(test);
+        const pQuestions = getPassageQuestions(passages[Number(pIdx)]);
+        const answered = pQuestions.filter(q => isIeltsQuestionAnswered(Number(pIdx), q)).length;
+        const barProg = document.querySelector('.room-bottombar .room-muted');
+        if (barProg) barProg.textContent = `Đã làm ${answered} / ${pQuestions.length}`;
+      }
+    };
+
+    window.toggleIeltsMultiAnswer = (pIdx, qId, letter, maxSel) => {
+      const key = getIeltsAnswerKey(pIdx, qId);
+      let arr = Array.isArray(appState.ui.ieltsAnswers[key]) ? appState.ui.ieltsAnswers[key].slice() : [];
+      if (arr.includes(letter)) {
+        arr = arr.filter(x => x !== letter);
+      } else {
+        if (arr.length >= maxSel) arr.shift();
+        arr.push(letter);
+      }
+      appState.ui.ieltsAnswers[key] = arr;
+      renderView();
+    };
+
     window.highlightSelectedPassageText = (cls) => {
       const sel = window.getSelection();
       if (!sel || sel.isCollapsed) { showToast('Hãy bôi đen một đoạn chữ trong bài đọc trước rồi bấm màu tô nhé!', 'info'); return; }
@@ -3958,6 +5117,7 @@
         showToast('Hãy bôi đen chữ nằm gọn trong cùng 1 đoạn văn nhé!', 'warn');
       }
     };
+
     window.locateIeltsEvidence = (qId) => {
       document.querySelectorAll('.evidence-active').forEach(el => el.classList.remove('evidence-active'));
       const ev = document.querySelector(`#ielts-passage-box [data-ev="${qId}"]`);
@@ -3965,26 +5125,36 @@
         ev.classList.add('evidence-active');
         ev.scrollIntoView({ behavior: 'smooth', block: 'center' });
       } else {
-        showToast('Đề tự nhập chưa gắn thẻ dẫn chứng tự động cho câu này.', 'info');
+        showToast('Câu này chưa gắn vị trí dẫn chứng tự động trong bài đọc.', 'info');
       }
     };
+
     window.submitIeltsTest = () => {
       stopIeltsTimer();
       const test = appState.ieltsTests.find(t => t.id === appState.ui.ieltsTestId);
       if (!test) return;
       appState.ui.ieltsSubmitted = true;
+      const passages = getTestPassages(test);
       let score = 0;
-      test.questions.forEach((q, idx) => {
-        const uVal = String(appState.ui.ieltsAnswers[q.id] || '').trim().toLowerCase();
-        if (uVal && uVal === String(q.answer).trim().toLowerCase()) score++;
-        else addMistakeToNotebook('IELTS Reading', `${test.title} — Q${idx + 1}`, q.prompt, `${q.answer}${q.explain ? ' — ' + q.explain : ''}`);
+      let total = 0;
+      passages.forEach((p, pIdx) => {
+        getPassageQuestions(p).forEach(q => {
+          const sc = scoreIeltsQuestion(pIdx, q);
+          score += sc.earned;
+          total += sc.total;
+          if (!sc.fullCorrect) {
+            const ansText = Array.isArray(q.answer) ? q.answer.join(', ') : q.answer;
+            addMistakeToNotebook('IELTS Reading', `${test.title} — Q${q.num}`, q.prompt, `${ansText}${q.explain ? ' — ' + q.explain : ''}`);
+          }
+        });
       });
       const prev = appState.progress.ieltsScores[test.id];
       if (!prev || score >= prev.score) {
-        appState.progress.ieltsScores[test.id] = { score, total: test.questions.length };
+        appState.progress.ieltsScores[test.id] = { score, total };
       }
       saveUserProgress();
-      if (score === test.questions.length) triggerConfetti(); else playSound('correct');
+      if (score === total && total > 0) triggerConfetti(); else playSound('correct');
+      showToast(`Đã nộp bài! Bạn đạt ${score}/${total} điểm 🎯`, 'success');
       renderView();
     };
 
@@ -4923,24 +6093,23 @@
 
     const APPS_SCRIPT_OTP_CODE = `function doPost(e) {
   try {
-    var data = JSON.parse(e.postData.contents);
-    var brand = data.brand || "Cri and Ge";
-    var name = data.name || "Học viên";
-    var otp = data.otp || "000000";
-    var subject = "[" + brand + "] Mã xác thực tài khoản của bạn: " + otp;
-    var htmlBody =
-      '<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;padding:24px;border:2px solid #E8DFFF;border-radius:18px;background:#FFF9F5">' +
-      '<h2 style="color:#3B3355;margin-top:0">🌸 ' + brand + '</h2>' +
-      '<p style="color:#3B3355;font-size:14px">Xin chào <strong>' + name + '</strong>,</p>' +
-      '<p style="color:#6E658A;font-size:14px">Nhập mã OTP 6 chữ số bên dưới vào ứng dụng để kích hoạt tài khoản của bạn (mã có hiệu lực trong 10 phút):</p>' +
-      '<div style="text-align:center;margin:20px 0;padding:16px;background:#FFFFFF;border:2px dashed #7C3AED;border-radius:14px;font-size:32px;font-weight:bold;letter-spacing:10px;color:#7C3AED">' + otp + '</div>' +
-      '<p style="color:#6E658A;font-size:12px">Nếu bạn không yêu cầu đăng ký tài khoản, hãy bỏ qua email này.</p>' +
-      '</div>';
+    var data = JSON.parse(e.postData.contents || "{}");
+    var to = data.to || data.email;
+    var brand = data.brand || data.senderName || "Cri and Ge";
+    var name = data.name || data.userName || "bạn";
+    var otp = data.otp || data.code || "000000";
+    var subject = "Mã đăng ký học tại " + brand;
+    var body =
+      "Chào " + name + ",\\n\\n" +
+      "Cảm ơn bạn đã đăng ký tài khoản học tiếng Anh tại " + brand + ".\\n" +
+      "Mã 6 số để hoàn tất đăng ký của bạn là: " + otp + "\\n\\n" +
+      "Mã này có hiệu lực trong 10 phút. Nếu bạn cần hỗ trợ thêm, hãy nhắn trực tiếp lại email này nhé.\\n\\n" +
+      "Thân mến,\\n" + brand;
     MailApp.sendEmail({
-      to: data.email,
+      to: to,
       subject: subject,
-      name: brand,
-      htmlBody: htmlBody
+      body: body,
+      name: brand
     });
     return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
   } catch (err) {
@@ -5114,7 +6283,27 @@
     // =========================================================================
     // 17. BOOTSTRAP APPLICATION ON LOAD
     // =========================================================================
+    // 17. BOOTSTRAP APPLICATION ON LOAD (+ OPTIONAL EXTERNAL exams.json LOADER)
+    // =========================================================================
+    async function loadExternalExamsJson() {
+      if (window.location.protocol === 'file:') return;
+      try {
+        const res = await fetch('./exams.json', { cache: 'no-store' });
+        if (!res.ok) return;
+        const list = await res.json();
+        if (Array.isArray(list)) {
+          list.forEach(t => {
+            if (!t || !t.id) return;
+            const idx = appState.ieltsTests.findIndex(x => x.id === t.id);
+            if (idx >= 0) appState.ieltsTests[idx] = t;
+            else appState.ieltsTests.push(t);
+          });
+        }
+      } catch (_) {}
+    }
+
     window.onload = () => {
+      loadExternalExamsJson();
       firebaseInitPromise = initFirebase();
     };
   </script>
