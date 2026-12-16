@@ -3939,6 +3939,7 @@
       else if (tab === 'collocations') main.innerHTML = renderCollocationsView();
       else if (tab === 'flashcards') main.innerHTML = renderFlashcardsView();
       else if (tab === 'notebook') main.innerHTML = renderNotebookView();
+      else if (tab === 'classes') main.innerHTML = renderClassesView(); 
       else if (tab === 'teacher') main.innerHTML = renderTeacherView();
       else if (tab === 'admin') main.innerHTML = renderAdminView();
       else main.innerHTML = renderDashboard();
@@ -5707,7 +5708,7 @@
     // =========================================================================
     // 15. TEACHER DASHBOARD (CLASSES + HOMEWORK + PERSONAL IELTS PASSAGE IMPORTER)
     // =========================================================================
-    async function loadAllStudentProgress(silent = false) {
+   async function loadAllStudentProgress(silent = false) {
       if (!appState.studentProgressMap) appState.studentProgressMap = {};
       appState.ui.teacherProgressLoading = true;
       if (!silent && appState.activeTab === 'teacher') renderView();
@@ -5717,9 +5718,7 @@
           await ensureFirestoreAuth();
           await loadSharedCloudData();
           const snap = await getDocs(collection(db, 'artifacts', appId, 'public', 'data', 'progress'));
-          snap.forEach(s => {
-            appState.studentProgressMap[s.id] = s.data() || {};
-          });
+          snap.forEach(s => { appState.studentProgressMap[s.id] = s.data() || {}; });
         }
         (appState.accounts || []).forEach(acc => {
           if (!appState.studentProgressMap[acc.uid]) {
@@ -5733,8 +5732,8 @@
         console.warn('loadAllStudentProgress warning:', err.message);
       } finally {
         appState.ui.teacherProgressLoading = false;
-        if (!silent) showToast('Đã đồng bộ tiến độ học viên mới nhất từ Cloud! 📊', 'success');
-        if (appState.activeTab === 'teacher') renderView();
+        if (!silent) showToast('Đã đồng bộ dữ liệu lớp & tiến độ từ Cloud! 📊', 'success');
+        if (appState.activeTab === 'teacher' || appState.activeTab === 'classes') renderView();
       }
     }
     window.refreshTeacherProgress = () => loadAllStudentProgress(false);
@@ -5766,22 +5765,147 @@
       return { done: false, label: 'Chưa làm' };
     }
 
+    function getClassTeacherInfo(cls) {
+      const acc = (appState.accounts || []).find(a => a.uid === cls.teacherUid);
+      return {
+        name: cls.teacherName || (acc && acc.name) || 'Giáo viên Cri & Ge',
+        email: cls.teacherEmail || (acc && acc.email) || ''
+      };
+    }
+
+    function getTotalPendingJoinRequests() {
+      return (appState.classes || []).reduce((sum, c) => sum + ((c.pendingRequests || []).length), 0);
+    }
+
+    let classChatPollTimer = null;
+    function stopClassChatPolling() {
+      if (classChatPollTimer) { clearInterval(classChatPollTimer); classChatPollTimer = null; }
+    }
+
+    function startClassChatPolling(clsCode) {
+      stopClassChatPolling();
+      classChatPollTimer = setInterval(async () => {
+        if (appState.activeTab !== 'classes' || appState.ui.activeClassRoomCode !== clsCode) {
+          stopClassChatPolling();
+          return;
+        }
+        if (!firebaseReady || !db) return;
+        try {
+          await ensureFirestoreAuth();
+          const snap = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', 'classes', String(clsCode)));
+          if (!snap.exists()) return;
+          const fresh = snap.data();
+          const idx = appState.classes.findIndex(c => c.code === clsCode);
+          if (idx < 0) return;
+          const oldMsgs = appState.classes[idx].messages || [];
+          const newMsgs = fresh.messages || [];
+          const oldSig = oldMsgs.length + ':' + (oldMsgs[oldMsgs.length - 1]?.id || '');
+          const newSig = newMsgs.length + ':' + (newMsgs[newMsgs.length - 1]?.id || '');
+          appState.classes[idx] = fresh;
+          if (oldSig !== newSig) {
+            const box = document.getElementById('class-chat-messages');
+            if (box) {
+              box.innerHTML = renderClassChatMessagesHtml(fresh);
+              box.scrollTop = box.scrollHeight;
+            }
+          }
+        } catch (_) {}
+      }, 5000);
+    }
+
+    let _navSyncLock = false;
+    function syncClassesNavUI() {
+      if (_navSyncLock) return;
+      _navSyncLock = true;
+      try {
+        const isClassesActive = appState.activeTab === 'classes';
+        document.querySelectorAll('[onclick*="navigateTo(\'notebook\')"]').forEach(nbBtn => {
+          const parent = nbBtn.parentElement;
+          if (!parent) return;
+          let clsBtn = parent.querySelector('[data-nav-classes="1"]');
+          if (!clsBtn) {
+            clsBtn = nbBtn.cloneNode(true);
+            clsBtn.setAttribute('data-nav-classes', '1');
+            const origClick = nbBtn.getAttribute('onclick') || "navigateTo('notebook')";
+            clsBtn.setAttribute('onclick', origClick.replace(/notebook/g, 'classes'));
+            const icon = clsBtn.querySelector('i');
+            if (icon) icon.className = icon.className.replace(/fa-bookmark/g, 'fa-users');
+            const walker = document.createTreeWalker(clsBtn, NodeFilter.SHOW_TEXT, null);
+            let node;
+            while ((node = walker.nextNode())) {
+              if (node.nodeValue && node.nodeValue.includes('Sổ tay')) {
+                node.nodeValue = node.nodeValue.replace('Sổ tay', 'Lớp học');
+              }
+            }
+            parent.insertBefore(clsBtn, nbBtn);
+          }
+          if (isClassesActive) {
+            clsBtn.classList.add('bg-lavender/55', 'text-lavenderDeep', 'shadow-sm');
+            clsBtn.classList.remove('text-inkLight');
+          } else {
+            clsBtn.classList.remove('bg-lavender/55', 'text-lavenderDeep', 'shadow-sm');
+          }
+        });
+
+        const main = document.getElementById('main-content');
+        if (main && appState.activeTab === 'dashboard' && appState.currentUser && !main.querySelector('[data-dash-classes-card="1"]')) {
+          const u = appState.currentUser;
+          const joinedCount = (appState.classes || []).filter(c => (c.members || []).some(m => m.uid === u.uid)).length;
+          const pendingCount = (appState.classes || []).filter(c => (c.pendingRequests || []).some(r => r.uid === u.uid)).length;
+          const card = document.createElement('div');
+          card.setAttribute('data-dash-classes-card', '1');
+          card.className = 'mt-6 rounded-3xl bg-gradient-to-r from-skyPastel/55 via-lavender/45 to-mint/55 border-2 border-white shadow-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3';
+          card.innerHTML = `
+            <div class="flex items-center gap-3.5">
+              <div class="w-12 h-12 rounded-2xl bg-white/90 shadow-sm flex items-center justify-center text-2xl shrink-0">🏫</div>
+              <div>
+                <div class="font-display font-bold text-base sm:text-lg text-ink">Lớp học & Nhóm Chat cùng Giáo viên</div>
+                <div class="text-xs text-inkLight mt-0.5">
+                  ${joinedCount > 0
+                    ? `Bạn đang tham gia <strong>${joinedCount} nhóm lớp</strong>${pendingCount ? ` • <strong>${pendingCount}</strong> yêu cầu chờ duyệt` : ''}. Bấm để trò chuyện & xem bạn cùng lớp!`
+                    : (pendingCount > 0
+                        ? `Bạn có <strong>${pendingCount} yêu cầu xin vào lớp</strong> đang chờ giáo viên duyệt.`
+                        : 'Tìm lớp học hoặc nhập mã lớp từ giáo viên để vào nhóm chat & nhận bài tập.')}
+                </div>
+              </div>
+            </div>
+            <button data-sparkle="1" onclick="navigateTo('classes')" class="px-5 py-2.5 rounded-2xl bg-lavenderDeep text-white font-bold text-xs sm:text-sm shadow-sm shrink-0 self-start sm:self-auto">
+              ${joinedCount > 0 ? '💬 Vào nhóm lớp →' : '🔍 Tìm & Nhập mã lớp →'}
+            </button>
+          `;
+          main.appendChild(card);
+        }
+      } finally {
+        _navSyncLock = false;
+      }
+    }
+
+    (function initClassesNavObserver() {
+      if (window.__classesNavObserverStarted) return;
+      window.__classesNavObserverStarted = true;
+      const obs = new MutationObserver(() => syncClassesNavUI());
+      const startObs = () => {
+        const shell = document.getElementById('app-shell');
+        if (shell) { obs.observe(shell, { childList: true, subtree: true }); syncClassesNavUI(); }
+      };
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', startObs);
+      else startObs();
+    })();
+
     window.toggleViewMode = () => {
+      stopClassChatPolling();
       appState.viewMode = appState.viewMode === 'teacher' ? 'student' : 'teacher';
       appState.activeTab = appState.viewMode === 'teacher' ? 'teacher' : 'dashboard';
       if (appState.viewMode === 'teacher') loadAllStudentProgress(true);
       renderChrome();
       renderView();
+      syncClassesNavUI();
       window.scrollTo({ top: 0, behavior: 'smooth' });
-      showToast(
-        appState.viewMode === 'teacher'
-          ? 'Đã chuyển sang Trung tâm Giáo viên 👩‍🏫'
-          : 'Đã chuyển sang Góc Học viên 🎒',
-        'info'
-      );
+      showToast(appState.viewMode === 'teacher' ? 'Đã chuyển sang Trung tâm Giáo viên 👩‍🏫' : 'Đã chuyển sang Góc Học viên 🎒', 'info');
     };
 
     window.openHomeworkTarget = (type, targetId) => {
+      stopClassChatPolling();
       if (type === 'basic') {
         appState.ui.basicLessonId = targetId;
         appState.ui.basicSubTab = 'test';
@@ -5789,15 +5913,9 @@
         appState.ui.basicQuizSubmitted = false;
         navigateTo('basic');
       } else if (type === 'ielts') {
-        if (typeof window.openIeltsTestRoom === 'function') {
-          window.openIeltsTestRoom(targetId);
-        } else if (typeof window.selectIeltsTest === 'function') {
-          window.selectIeltsTest(targetId);
-          navigateTo('ielts');
-        } else {
-          appState.ui.ieltsTestId = targetId;
-          navigateTo('ielts');
-        }
+        if (typeof window.openIeltsTestRoom === 'function') window.openIeltsTestRoom(targetId);
+        else if (typeof window.selectIeltsTest === 'function') { window.selectIeltsTest(targetId); navigateTo('ielts'); }
+        else { appState.ui.ieltsTestId = targetId; navigateTo('ielts'); }
       } else if (type === 'collocations') {
         appState.ui.colViewAll = false;
         appState.ui.colTopicId = targetId;
@@ -5811,18 +5929,393 @@
       }
     };
 
+    function renderClassChatMessagesHtml(cls) {
+      const u = appState.currentUser || {};
+      const msgs = cls.messages || [];
+      if (msgs.length === 0) {
+        return `
+          <div class="h-full flex flex-col items-center justify-center text-center py-12 px-4 space-y-2">
+            <div class="text-3xl">💬</div>
+            <div class="font-display font-bold text-sm text-ink">Chưa có tin nhắn nào trong nhóm lớp</div>
+            <p class="text-xs text-inkLight">Hãy gửi lời chào đến giáo viên và các bạn cùng lớp nhé!</p>
+          </div>
+        `;
+      }
+      return msgs.map(m => {
+        const isMe = m.uid === u.uid;
+        const isTeacherMsg = m.role === 'teacher' || m.role === 'admin' || m.uid === cls.teacherUid;
+        const canDelete = isMe || u.isSuperAdmin || u.role === 'teacher';
+        return `
+          <div class="flex ${isMe ? 'justify-end' : 'justify-start'} gap-2 items-end">
+            ${!isMe ? `
+              <div class="w-8 h-8 rounded-xl ${isTeacherMsg ? 'bg-gradient-to-br from-blushDeep to-lavenderDeep' : 'bg-gradient-to-br from-mintDeep to-skyDeep'} text-white font-bold text-xs flex items-center justify-center shrink-0">
+                ${escapeHtml((m.name || 'U').charAt(0).toUpperCase())}
+              </div>
+            ` : ''}
+            <div class="max-w-[80%] space-y-0.5 ${isMe ? 'items-end flex flex-col' : ''}">
+              <div class="flex items-center gap-1.5 text-[10px] font-bold text-inkLight px-1">
+                <span class="${isTeacherMsg ? 'text-lavenderDeep font-extrabold' : 'text-ink'}">${escapeHtml(m.name || 'Thành viên')}</span>
+                ${isTeacherMsg ? '<span class="px-1.5 py-0.5 rounded bg-lavender/45 text-lavenderDeep text-[9px] font-extrabold">Giáo viên</span>' : ''}
+                <span>• ${escapeHtml(m.time || '')}</span>
+                ${canDelete ? `<button onclick="deleteClassChatMessage('${escapeJsInAttr(cls.code)}', '${escapeJsInAttr(m.id)}')" class="text-inkLight hover:text-blushDeep ml-1" title="Xóa tin nhắn"><i class="fa-solid fa-xmark"></i></button>` : ''}
+              </div>
+              <div class="px-3.5 py-2.5 rounded-2xl text-xs sm:text-sm leading-relaxed whitespace-pre-wrap break-words ${isMe ? 'bg-lavenderDeep text-white rounded-br-md shadow-sm' : (isTeacherMsg ? 'bg-lavender/25 border border-lavender text-ink rounded-bl-md' : 'bg-cream border border-creamSoft text-ink rounded-bl-md')}">
+                ${escapeHtml(m.text)}
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderClassesView() {
+      const u = appState.currentUser;
+      if (!u) return '';
+      if (appState.ui.activeClassRoomCode) {
+        const activeCls = appState.classes.find(c => c.code === appState.ui.activeClassRoomCode);
+        if (activeCls && (u.isSuperAdmin || u.role === 'teacher' || (activeCls.members || []).some(m => m.uid === u.uid))) {
+          return renderClassGroupRoom(activeCls);
+        }
+        appState.ui.activeClassRoomCode = null;
+      }
+      stopClassChatPolling();
+
+      const isTeacherOrAdmin = u.isSuperAdmin || u.role === 'teacher';
+      const myJoined = appState.classes.filter(c => isTeacherOrAdmin ? true : (c.members || []).some(m => m.uid === u.uid));
+      const myPending = isTeacherOrAdmin ? [] : appState.classes.filter(c => (c.pendingRequests || []).some(r => r.uid === u.uid));
+      const searchQ = (appState.ui.classSearchQuery || '').trim().toLowerCase();
+      const discoverList = appState.classes.filter(c => {
+        if (!searchQ) return true;
+        const tInfo = getClassTeacherInfo(c);
+        return (c.name || '').toLowerCase().includes(searchQ)
+          || (c.code || '').toLowerCase().includes(searchQ)
+          || (tInfo.name || '').toLowerCase().includes(searchQ);
+      });
+
+      return `
+        <div class="space-y-6">
+          <div class="rounded-[2rem] bg-gradient-to-r from-skyPastel/65 via-lavender/55 to-mint/60 border-2 border-white shadow-soft p-5 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <span class="inline-block px-3 py-1 rounded-full bg-white/85 text-lavenderDeep font-extrabold text-xs mb-2">🏫 Lớp học Cri and Ge</span>
+              <h1 class="font-display text-2xl sm:text-3xl font-bold text-ink">Tìm Lớp, Nhập Mã & Nhóm Chat Lớp Học</h1>
+              <p class="text-xs sm:text-sm text-inkLight mt-1">Nhập mã lớp từ giáo viên để gửi yêu cầu tham gia. Sau khi giáo viên duyệt, bạn có thể trò chuyện nhóm và xem thông tin giáo viên & các bạn cùng lớp.</p>
+            </div>
+            <button onclick="refreshClassesList()" class="px-4 py-2.5 rounded-2xl bg-white text-skyDeep font-extrabold text-xs shadow-sm hover:shadow self-start md:self-auto shrink-0">
+              <i class="fa-solid fa-arrows-rotate mr-1"></i> Cập nhật danh sách
+            </button>
+          </div>
+
+          ${!isTeacherOrAdmin ? `
+            <form onsubmit="handleJoinClassByCode(event)" class="bg-white rounded-3xl border-2 border-lavender/65 shadow-card p-5 sm:p-6 flex flex-col sm:flex-row sm:items-end gap-3">
+              <div class="flex-1">
+                <label class="block text-xs font-extrabold text-lavenderDeep mb-1.5"><i class="fa-solid fa-key mr-1"></i> Nhập mã lớp học do Giáo viên cung cấp</label>
+                <input id="join-class-code-input" type="text" required placeholder="VD: 3636 hoặc CRIGE01" class="w-full px-4 py-3 rounded-2xl border-2 border-lavender/60 focus:border-lavenderDeep focus:outline-none bg-cream/60 text-sm font-mono font-bold uppercase" />
+              </div>
+              <button data-sparkle="1" type="submit" class="px-6 py-3 rounded-2xl bg-gradient-to-r from-blushDeep to-lavenderDeep text-white font-bold text-xs sm:text-sm shadow-sm shrink-0">
+                📩 Gửi yêu cầu vào lớp
+              </button>
+            </form>
+          ` : ''}
+
+          <div class="space-y-3">
+            <h2 class="font-display text-lg sm:text-xl font-bold text-ink">
+              ${isTeacherOrAdmin ? `💬 Nhóm lớp đang quản lý (${myJoined.length})` : `✅ Nhóm lớp bạn đã tham gia (${myJoined.length})`}
+            </h2>
+            ${myJoined.length === 0
+              ? `<div class="bg-white rounded-3xl border-2 border-creamSoft p-7 text-center space-y-1.5">
+                   <div class="text-3xl">🎒</div>
+                   <div class="font-display font-bold text-base text-ink">Bạn chưa tham gia nhóm lớp nào</div>
+                   <p class="text-xs text-inkLight">Nhập mã lớp ở ô phía trên hoặc tìm lớp bên dưới để gửi yêu cầu tham gia nhé!</p>
+                 </div>`
+              : `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">${myJoined.map(c => {
+                  const tInfo = getClassTeacherInfo(c);
+                  return `
+                    <div class="bg-white rounded-3xl border-2 border-mint/70 shadow-card p-5 flex flex-col justify-between gap-4 hover:border-mintDeep transition">
+                      <div class="space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="px-2.5 py-0.5 rounded-lg bg-lavender/45 text-lavenderDeep font-mono text-xs font-extrabold">${escapeHtml(c.code)}</span>
+                          <span class="px-2.5 py-0.5 rounded-full bg-mint/55 text-mintDeep text-[11px] font-extrabold">👥 ${(c.members || []).length} bạn • 💬 ${(c.messages || []).length}</span>
+                        </div>
+                        <h3 class="font-display font-bold text-lg text-ink leading-snug">${escapeHtml(c.name)}</h3>
+                        <div class="text-xs text-inkLight space-y-0.5">
+                          <div>👩‍🏫 GV: <strong class="text-ink">${escapeHtml(tInfo.name)}</strong></div>
+                          ${c.schedule ? `<div>🗓️ ${escapeHtml(c.schedule)}</div>` : ''}
+                        </div>
+                      </div>
+                      <button data-sparkle="1" onclick="openClassGroupRoom('${escapeJsInAttr(c.code)}')" class="w-full py-2.5 rounded-2xl bg-gradient-to-r from-mintDeep to-skyDeep text-white font-bold text-xs shadow-sm">
+                        💬 Vào nhóm lớp & Chat →
+                      </button>
+                    </div>
+                  `;
+                }).join('')}</div>`
+            }
+          </div>
+
+          ${myPending.length > 0 ? `
+            <div class="bg-butter/35 rounded-3xl border-2 border-butter p-5 space-y-3">
+              <h3 class="font-display font-bold text-base text-butterDeep">⏳ Yêu cầu xin vào lớp đang chờ Giáo viên duyệt (${myPending.length})</h3>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                ${myPending.map(c => `
+                  <div class="bg-white rounded-2xl p-3.5 border border-butter flex items-center justify-between gap-2">
+                    <div>
+                      <div class="font-bold text-sm text-ink">${escapeHtml(c.name)} <span class="font-mono text-xs text-lavenderDeep">(${escapeHtml(c.code)})</span></div>
+                      <div class="text-[11px] text-inkLight">GV: ${escapeHtml(getClassTeacherInfo(c).name)} • Đang chờ phê duyệt</div>
+                    </div>
+                    <button onclick="cancelJoinRequest('${escapeJsInAttr(c.code)}')" class="px-3 py-1.5 rounded-xl bg-blush/45 text-blushDeep font-bold text-xs shrink-0">Hủy yêu cầu</button>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          ${!isTeacherOrAdmin ? `
+            <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 sm:p-6 space-y-4">
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b-2 border-creamSoft pb-3.5">
+                <div>
+                  <h2 class="font-display font-bold text-lg text-ink">🔍 Tìm kiếm lớp học (${discoverList.length})</h2>
+                  <p class="text-xs text-inkLight">Tìm theo tên lớp, mã lớp hoặc tên giáo viên rồi bấm Xin vào lớp.</p>
+                </div>
+                <div class="relative sm:w-64">
+                  <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-inkLight text-xs"></i>
+                  <input type="text" value="${escapeHtml(appState.ui.classSearchQuery || '')}" oninput="appState.ui.classSearchQuery=this.value; renderView();" placeholder="Tìm tên lớp, mã lớp, GV..." class="w-full pl-8 pr-3 py-2 rounded-xl border-2 border-lavender/50 focus:border-lavenderDeep focus:outline-none text-xs font-semibold bg-cream/60" />
+                </div>
+              </div>
+              ${discoverList.length === 0
+                ? '<div class="p-6 text-center text-xs font-bold text-inkLight">Không tìm thấy lớp học nào phù hợp.</div>'
+                : `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">${discoverList.map(c => {
+                    const tInfo = getClassTeacherInfo(c);
+                    const isMem = (c.members || []).some(m => m.uid === u.uid);
+                    const isPend = (c.pendingRequests || []).some(r => r.uid === u.uid);
+                    return `
+                      <div class="p-4 rounded-2xl bg-cream/65 border-2 border-lavender/35 flex flex-col justify-between gap-3">
+                        <div class="space-y-1.5">
+                          <div class="flex items-center justify-between gap-2">
+                            <span class="px-2 py-0.5 rounded-lg bg-white border border-lavender/50 text-lavenderDeep font-mono text-[11px] font-extrabold">${escapeHtml(c.code)}</span>
+                            <span class="text-[11px] font-bold text-inkLight">👥 ${(c.members || []).length} học viên</span>
+                          </div>
+                          <div class="font-display font-bold text-base text-ink">${escapeHtml(c.name)}</div>
+                          <div class="text-xs text-inkLight">👩‍🏫 GV: <strong>${escapeHtml(tInfo.name)}</strong></div>
+                          ${c.schedule ? `<div class="text-[11px] text-butterDeep font-bold">🗓️ ${escapeHtml(c.schedule)}</div>` : ''}
+                        </div>
+                        ${isMem
+                          ? `<button onclick="openClassGroupRoom('${escapeJsInAttr(c.code)}')" class="w-full py-2 rounded-xl bg-mint/65 text-mintDeep font-extrabold text-xs">✅ Đã vào lớp — Mở nhóm chat</button>`
+                          : isPend
+                            ? `<button onclick="cancelJoinRequest('${escapeJsInAttr(c.code)}')" class="w-full py-2 rounded-xl bg-butter/75 text-butterDeep font-extrabold text-xs">⏳ Đang chờ GV duyệt (Bấm hủy)</button>`
+                            : `<button data-sparkle="1" onclick="requestJoinClass('${escapeJsInAttr(c.code)}')" class="w-full py-2 rounded-xl bg-lavenderDeep text-white font-bold text-xs">📩 Xin vào lớp này</button>`
+                        }
+                      </div>
+                    `;
+                  }).join('')}</div>`
+              }
+            </div>
+          ` : ''}
+        </div>
+      `;
+    }
+
+    function renderClassGroupRoom(cls) {
+      const u = appState.currentUser;
+      const tInfo = getClassTeacherInfo(cls);
+      const members = cls.members || [];
+      const hwList = cls.homework || [];
+      setTimeout(() => {
+        const box = document.getElementById('class-chat-messages');
+        if (box) box.scrollTop = box.scrollHeight;
+        startClassChatPolling(cls.code);
+      }, 40);
+
+      return `
+        <div class="space-y-5">
+          <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <button onclick="closeClassGroupRoom()" class="px-3.5 py-2 rounded-xl bg-creamSoft hover:bg-lavender/35 text-ink font-bold text-xs shrink-0">← Quay lại</button>
+              <div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="px-2.5 py-0.5 rounded-lg bg-lavender/45 text-lavenderDeep font-mono text-xs font-extrabold">${escapeHtml(cls.code)}</span>
+                  <button onclick="copyTextToClipboard('${escapeJsInAttr(cls.code)}', 'Đã sao chép mã lớp ${escapeJsInAttr(cls.code)}!')" class="text-[11px] font-bold text-inkLight hover:text-lavenderDeep"><i class="fa-regular fa-copy"></i> Copy mã</button>
+                  ${cls.schedule ? `<span class="text-[11px] font-bold text-butterDeep">🗓️ ${escapeHtml(cls.schedule)}</span>` : ''}
+                </div>
+                <h1 class="font-display text-lg sm:text-xl font-bold text-ink mt-0.5">${escapeHtml(cls.name)}</h1>
+              </div>
+            </div>
+            <button onclick="refreshActiveClassRoom('${escapeJsInAttr(cls.code)}')" class="px-3.5 py-2 rounded-xl bg-skyPastel/65 text-skyDeep font-bold text-xs self-start sm:self-auto shrink-0">
+              <i class="fa-solid fa-arrows-rotate mr-1"></i> Làm mới tin nhắn
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div class="lg:col-span-8 bg-white rounded-3xl border-2 border-creamSoft shadow-card flex flex-col overflow-hidden">
+              <div class="px-5 py-3.5 bg-gradient-to-r from-lavender/35 to-skyPastel/35 border-b-2 border-creamSoft flex items-center justify-between">
+                <div class="font-display font-bold text-base text-ink">💬 Trò chuyện nhóm lớp</div>
+                <span class="text-[11px] font-bold text-mintDeep flex items-center gap-1"><span class="w-2 h-2 rounded-full bg-mintDeep"></span> Đồng bộ Cloud</span>
+              </div>
+              <div id="class-chat-messages" class="p-4 sm:p-5 space-y-3.5 h-[430px] overflow-y-auto bg-cream/30">
+                ${renderClassChatMessagesHtml(cls)}
+              </div>
+              <form onsubmit="sendClassChatMessage(event, '${escapeJsInAttr(cls.code)}')" class="p-3.5 bg-white border-t-2 border-creamSoft flex items-center gap-2">
+                <input id="class-chat-input" type="text" required autocomplete="off" placeholder="Nhập tin nhắn gửi cả lớp..." class="flex-1 px-4 py-2.5 rounded-2xl border-2 border-lavender/55 focus:border-lavenderDeep focus:outline-none bg-cream/55 text-xs sm:text-sm font-semibold" />
+                <button data-sparkle="1" type="submit" class="px-5 py-2.5 rounded-2xl bg-gradient-to-r from-lavenderDeep to-blushDeep text-white font-bold text-xs sm:text-sm shadow-sm shrink-0">
+                  Gửi <i class="fa-solid fa-paper-plane ml-1"></i>
+                </button>
+              </form>
+            </div>
+
+            <div class="lg:col-span-4 space-y-4">
+              <div class="bg-white rounded-3xl border-2 border-lavender/55 shadow-card p-5 space-y-3">
+                <div class="text-xs font-extrabold text-lavenderDeep uppercase tracking-wide">👩‍🏫 Giáo viên phụ trách</div>
+                <div class="flex items-center gap-3">
+                  <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-blushDeep to-lavenderDeep text-white font-display font-bold text-base flex items-center justify-center shrink-0">
+                    ${escapeHtml((tInfo.name || 'G').charAt(0).toUpperCase())}
+                  </div>
+                  <div class="min-w-0">
+                    <div class="font-display font-bold text-base text-ink truncate">${escapeHtml(tInfo.name)}</div>
+                    ${tInfo.email ? `<div class="text-xs text-inkLight truncate">${escapeHtml(tInfo.email)}</div>` : ''}
+                  </div>
+                </div>
+              </div>
+
+              <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 space-y-3">
+                <div class="text-xs font-extrabold text-mintDeep uppercase tracking-wide">👥 Thành viên lớp (${members.length})</div>
+                ${members.length === 0
+                  ? '<p class="text-xs text-inkLight">Chưa có học viên nào trong lớp.</p>'
+                  : `<div class="space-y-2 max-h-56 overflow-y-auto pr-1">${members.map(m => {
+                      const isSelf = m.uid === u.uid;
+                      return `
+                        <div class="flex items-center gap-2.5 p-2.5 rounded-2xl ${isSelf ? 'bg-mint/25 border border-mintDeep/40' : 'bg-cream/65 border border-creamSoft'}">
+                          <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-mintDeep to-skyDeep text-white font-bold text-xs flex items-center justify-center shrink-0">
+                            ${escapeHtml((m.name || 'H').charAt(0).toUpperCase())}
+                          </div>
+                          <div class="min-w-0 flex-1">
+                            <div class="text-xs font-bold text-ink truncate">${escapeHtml(m.name)} ${isSelf ? '<span class="text-mintDeep">(Bạn)</span>' : ''}</div>
+                            <div class="text-[11px] text-inkLight truncate">${escapeHtml(m.email || '')}</div>
+                          </div>
+                        </div>
+                      `;
+                    }).join('')}</div>`
+                }
+              </div>
+
+              <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 space-y-2.5">
+                <div class="text-xs font-extrabold text-blushDeep uppercase tracking-wide">📋 Bài tập của lớp (${hwList.length})</div>
+                ${hwList.length === 0
+                  ? '<p class="text-xs text-inkLight">Giáo viên chưa giao bài tập nào cho lớp này.</p>'
+                  : `<div class="space-y-2 max-h-48 overflow-y-auto">${hwList.map(h => `
+                      <div class="p-2.5 rounded-xl bg-cream/70 border border-lavender/35 flex items-center justify-between gap-2">
+                        <div class="min-w-0">
+                          <div class="text-xs font-bold text-ink truncate">${escapeHtml(h.title)}</div>
+                          <div class="text-[10px] text-inkLight">Hạn: ${escapeHtml(h.due || 'Linh hoạt')}</div>
+                        </div>
+                        <button onclick="openHomeworkTarget('${escapeJsInAttr(h.type)}', '${escapeJsInAttr(h.targetId)}')" class="px-2.5 py-1 rounded-lg bg-lavenderDeep text-white font-bold text-[11px] shrink-0">Làm →</button>
+                      </div>
+                    `).join('')}</div>`
+                }
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    window.refreshClassesList = async () => { await loadSharedCloudData(); showToast('Đã cập nhật danh sách lớp mới nhất! 🔄', 'info'); renderView(); };
+    window.openClassGroupRoom = async (clsCode) => { await loadSharedCloudData(); appState.ui.activeClassRoomCode = clsCode; appState.activeTab = 'classes'; renderChrome(); renderView(); syncClassesNavUI(); };
+    window.closeClassGroupRoom = () => { stopClassChatPolling(); appState.ui.activeClassRoomCode = null; renderView(); };
+    window.refreshActiveClassRoom = async () => { await loadSharedCloudData(); showToast('Đã làm mới tin nhắn & thành viên! 💬', 'info'); renderView(); };
+
+    window.handleJoinClassByCode = async (e) => {
+      e.preventDefault();
+      if (appState.currentUser?.isGuest) { openGuestLockModal('tham gia nhóm lớp học & chat với giáo viên'); return; }
+      const rawCode = (document.getElementById('join-class-code-input')?.value || '').trim().toUpperCase();
+      if (!rawCode) return;
+      await loadSharedCloudData();
+      const cls = appState.classes.find(c => c.code.toUpperCase() === rawCode);
+      if (!cls) { showToast(`Không tìm thấy lớp có mã "${rawCode}". Hãy kiểm tra lại mã từ giáo viên nhé!`, 'error'); playSound('wrong'); return; }
+      await window.requestJoinClass(cls.code);
+    };
+
+    window.requestJoinClass = async (clsCode) => {
+      const u = appState.currentUser;
+      if (!u || u.isGuest) { openGuestLockModal('tham gia nhóm lớp học & chat với giáo viên'); return; }
+      await loadSharedCloudData();
+      const cls = appState.classes.find(c => c.code === clsCode);
+      if (!cls) { showToast('Lớp học không tồn tại.', 'error'); return; }
+      if (!cls.members) cls.members = [];
+      if (!cls.pendingRequests) cls.pendingRequests = [];
+      if (cls.members.some(m => m.uid === u.uid)) { showToast(`Bạn đã ở trong lớp ${cls.name} rồi!`, 'info'); window.openClassGroupRoom(cls.code); return; }
+      if (cls.pendingRequests.some(r => r.uid === u.uid)) { showToast('Bạn đã gửi yêu cầu vào lớp này rồi — đang chờ giáo viên duyệt nhé! ⏳', 'warn'); return; }
+
+      cls.pendingRequests.unshift({
+        uid: u.uid, name: u.name, email: u.email,
+        requestedAt: new Date().toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })
+      });
+      await savePublicDoc('classes', cls.code, cls);
+      showToast(`Đã gửi yêu cầu vào lớp "${cls.name}" (${cls.code})! Chờ giáo viên duyệt nhé ⏳`, 'success');
+      renderView();
+    };
+
+    window.cancelJoinRequest = async (clsCode) => {
+      const u = appState.currentUser;
+      if (!u) return;
+      await loadSharedCloudData();
+      const cls = appState.classes.find(c => c.code === clsCode);
+      if (!cls) return;
+      cls.pendingRequests = (cls.pendingRequests || []).filter(r => r.uid !== u.uid);
+      await savePublicDoc('classes', cls.code, cls);
+      showToast('Đã hủy yêu cầu xin vào lớp.', 'info');
+      renderView();
+    };
+
+    window.sendClassChatMessage = async (e, clsCode) => {
+      e.preventDefault();
+      const u = appState.currentUser;
+      if (!u || u.isGuest) { openGuestLockModal('nhắn tin trong nhóm lớp'); return; }
+      const inp = document.getElementById('class-chat-input');
+      const text = (inp ? inp.value : '').trim();
+      if (!text) return;
+      if (inp) inp.value = '';
+
+      await loadSharedCloudData();
+      const cls = appState.classes.find(c => c.code === clsCode);
+      if (!cls) return;
+      if (!cls.messages) cls.messages = [];
+      const now = new Date();
+      const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')} ${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}`;
+      cls.messages.push({
+        id: 'msg-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5),
+        uid: u.uid, name: u.name, role: u.isSuperAdmin ? 'admin' : u.role, text, time: timeStr
+      });
+      if (cls.messages.length > 150) cls.messages = cls.messages.slice(-150);
+      await savePublicDoc('classes', cls.code, cls);
+
+      const box = document.getElementById('class-chat-messages');
+      if (box) { box.innerHTML = renderClassChatMessagesHtml(cls); box.scrollTop = box.scrollHeight; }
+      else renderView();
+    };
+
+    window.deleteClassChatMessage = async (clsCode, msgId) => {
+      await loadSharedCloudData();
+      const cls = appState.classes.find(c => c.code === clsCode);
+      if (!cls) return;
+      cls.messages = (cls.messages || []).filter(m => m.id !== msgId);
+      await savePublicDoc('classes', cls.code, cls);
+      const box = document.getElementById('class-chat-messages');
+      if (box) box.innerHTML = renderClassChatMessagesHtml(cls);
+      else renderView();
+    };
+
     function renderTeacherView() {
+      stopClassChatPolling();
       const sub = appState.ui.teacherSubTab || 'classes';
       const students = (appState.accounts || []).filter(a => !a.isSuperAdmin && a.role === 'student');
       const totalHw = (appState.classes || []).reduce((s, c) => s + (c.homework || []).length, 0);
       const customTests = (appState.ieltsTests || []).filter(t => t.isCustom).length;
+      const pendingTotal = getTotalPendingJoinRequests();
 
       if (!appState.studentProgressMap && !appState.ui.teacherProgressLoading) {
         setTimeout(() => loadAllStudentProgress(true), 60);
       }
 
       const tabs = [
-        { id: 'classes', label: '🏫 Lớp học', badge: appState.classes.length },
+        { id: 'classes', label: '🏫 Lớp & Duyệt HS', badge: pendingTotal > 0 ? `${pendingTotal} chờ` : appState.classes.length, alert: pendingTotal > 0 },
         { id: 'homework', label: '📋 Giao BTVN', badge: totalHw },
         { id: 'progress', label: '📊 Tiến độ HS', badge: students.length },
         { id: 'import_ielts', label: '📥 Nhập đề IELTS', badge: customTests }
@@ -5830,16 +6323,18 @@
 
       return `
         <div class="space-y-6">
-          <!-- Dedicated Teacher Hero Banner -->
           <div class="rounded-[2rem] bg-gradient-to-r from-lavender/70 via-skyPastel/55 to-mint/60 border-2 border-white shadow-soft p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div>
               <span class="inline-block px-3 py-1 rounded-full bg-white/85 text-lavenderDeep font-extrabold text-xs mb-2">👩‍🏫 Không gian làm việc riêng của Giáo viên</span>
               <h1 class="font-display text-2xl sm:text-3xl font-bold text-ink">Trung Tâm Quản Lý Lớp & Học Viên</h1>
-              <p class="text-xs sm:text-sm text-inkLight mt-1">Tạo lớp nhanh, thêm học viên trực tiếp, giao bài tập 1 chạm và theo dõi điểm số từng em theo thời gian thực.</p>
+              <p class="text-xs sm:text-sm text-inkLight mt-1">Tạo lớp học, cấp mã lớp gửi học sinh, duyệt yêu cầu vào lớp, giao BTVN và theo dõi tiến độ theo thời gian thực.</p>
             </div>
             <div class="flex flex-wrap gap-2 shrink-0">
               <button onclick="refreshTeacherProgress()" class="px-4 py-2.5 rounded-2xl bg-white text-skyDeep font-extrabold text-xs shadow-sm hover:shadow flex items-center gap-1.5">
-                <i class="fa-solid fa-arrows-rotate ${appState.ui.teacherProgressLoading ? 'fa-spin' : ''}"></i> Đồng bộ tiến độ
+                <i class="fa-solid fa-arrows-rotate ${appState.ui.teacherProgressLoading ? 'fa-spin' : ''}"></i> Đồng bộ Cloud
+              </button>
+              <button onclick="navigateTo('classes')" class="px-4 py-2.5 rounded-2xl bg-mintDeep text-white font-extrabold text-xs shadow-sm hover:opacity-95">
+                💬 Nhóm Chat lớp
               </button>
               <button onclick="toggleViewMode()" class="px-4 py-2.5 rounded-2xl bg-ink text-white font-extrabold text-xs shadow-sm hover:opacity-90">
                 🎒 Xem góc Học viên
@@ -5847,12 +6342,14 @@
             </div>
           </div>
 
-          <!-- Quick Overview KPIs -->
           <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
             <button onclick="setTeacherTab('classes')" class="text-left bg-white rounded-3xl border-2 ${sub === 'classes' ? 'border-lavenderDeep' : 'border-creamSoft'} shadow-card p-4 hover:border-lavenderDeep">
-              <div class="text-xs font-extrabold text-inkLight">Tổng số lớp</div>
-              <div class="font-display text-2xl font-bold text-lavenderDeep mt-1">${appState.classes.length}</div>
-              <div class="text-[11px] text-inkLight mt-0.5">Tạo & xếp học viên vào lớp</div>
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-extrabold text-inkLight">Lớp & Yêu cầu duyệt</span>
+                ${pendingTotal > 0 ? `<span class="px-2 py-0.5 rounded-full bg-blushDeep text-white text-[10px] font-extrabold animate-pulse">${pendingTotal} chờ duyệt</span>` : ''}
+              </div>
+              <div class="font-display text-2xl font-bold text-lavenderDeep mt-1">${appState.classes.length} lớp</div>
+              <div class="text-[11px] text-inkLight mt-0.5">Tạo mã lớp & duyệt HS xin vào</div>
             </button>
             <button onclick="setTeacherTab('progress')" class="text-left bg-white rounded-3xl border-2 ${sub === 'progress' ? 'border-mintDeep' : 'border-creamSoft'} shadow-card p-4 hover:border-mintDeep">
               <div class="text-xs font-extrabold text-inkLight">Học viên đã đăng ký</div>
@@ -5871,12 +6368,11 @@
             </button>
           </div>
 
-          <!-- Sub-navigation Tabs -->
           <div class="flex items-center gap-2 overflow-x-auto no-scrollbar bg-white p-2 rounded-2xl border-2 border-creamSoft shadow-sm">
             ${tabs.map(t => `
               <button onclick="setTeacherTab('${t.id}')" class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-2 shrink-0 ${sub === t.id ? 'bg-lavenderDeep text-white shadow-sm' : 'text-inkLight hover:bg-creamSoft hover:text-ink'}">
                 <span>${t.label}</span>
-                <span class="px-2 py-0.5 rounded-full text-[10px] ${sub === t.id ? 'bg-white/25 text-white' : 'bg-creamSoft text-inkLight'}">${t.badge}</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] ${t.alert ? 'bg-blushDeep text-white' : (sub === t.id ? 'bg-white/25 text-white' : 'bg-creamSoft text-inkLight')}">${t.badge}</span>
               </button>
             `).join('')}
           </div>
@@ -5894,27 +6390,36 @@
 
     window.setTeacherTab = (tab) => {
       appState.ui.teacherSubTab = tab;
-      if (tab === 'progress' || tab === 'homework') loadAllStudentProgress(true);
+      if (tab === 'progress' || tab === 'homework' || tab === 'classes') loadAllStudentProgress(true);
       renderView();
     };
 
+    window.generateRandomClassCode = () => {
+      const inp = document.getElementById('cls-code');
+      if (!inp) return;
+      const rand = 'CG' + Math.random().toString(36).substring(2, 6).toUpperCase();
+      inp.value = rand;
+      showToast('Đã tạo mã lớp ngẫu nhiên: ' + rand, 'info');
+    };
+
     function renderTeacherClassesTab() {
-      const students = (appState.accounts || []).filter(a => !a.isSuperAdmin && a.role === 'student');
       return `
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          <!-- Create Class Card -->
           <form onsubmit="handleCreateClass(event)" class="lg:col-span-4 bg-white rounded-3xl border-2 border-lavender/60 shadow-card p-5 space-y-3.5">
             <div>
-              <h3 class="font-display font-bold text-lg text-ink">➕ Tạo lớp học mới</h3>
-              <p class="text-xs text-inkLight mt-0.5">Để trống mã lớp nếu muốn hệ thống tự sinh mã gọn đẹp.</p>
+              <h3 class="font-display font-bold text-lg text-ink">➕ Tạo lớp & Mã lớp mới</h3>
+              <p class="text-xs text-inkLight mt-0.5">Tạo lớp và gửi <strong>Mã lớp</strong> cho học sinh nhập tại mục <em>Lớp học</em> để xin tham gia.</p>
             </div>
             <div>
               <label class="block text-xs font-bold text-inkLight mb-1">Tên lớp học *</label>
               <input id="cls-name" required type="text" placeholder="VD: Lớp IELTS Foundation — Tối 2-4-6" class="w-full px-3.5 py-2.5 rounded-xl border-2 border-lavender/50 focus:border-lavenderDeep focus:outline-none text-xs font-semibold bg-cream/50" />
             </div>
             <div>
-              <label class="block text-xs font-bold text-inkLight mb-1">Mã lớp (tuỳ chọn)</label>
-              <input id="cls-code" type="text" placeholder="VD: IELTS65 (để trống sẽ tự tạo)" class="w-full px-3.5 py-2.5 rounded-xl border-2 border-lavender/50 focus:border-lavenderDeep focus:outline-none text-xs font-mono font-bold uppercase bg-cream/50" />
+              <label class="block text-xs font-bold text-inkLight mb-1">Mã lớp gửi học sinh *</label>
+              <div class="flex gap-1.5">
+                <input id="cls-code" type="text" placeholder="VD: IELTS65 (hoặc bấm tạo mã)" class="flex-1 px-3.5 py-2.5 rounded-xl border-2 border-lavender/50 focus:border-lavenderDeep focus:outline-none text-xs font-mono font-bold uppercase bg-cream/50" />
+                <button type="button" onclick="generateRandomClassCode()" class="px-3 py-2 rounded-xl bg-butter/80 hover:bg-butter text-butterDeep font-extrabold text-xs shrink-0">🎲 Tạo mã</button>
+              </div>
             </div>
             <div>
               <label class="block text-xs font-bold text-inkLight mb-1">Lịch học / Ghi chú (tuỳ chọn)</label>
@@ -5925,48 +6430,59 @@
             </button>
           </form>
 
-          <!-- Class Cards List -->
           <div class="lg:col-span-8 space-y-4">
             ${appState.classes.length === 0
               ? '<div class="bg-white rounded-3xl border-2 border-creamSoft p-8 text-center text-xs font-bold text-inkLight">Chưa có lớp học nào. Hãy tạo lớp đầu tiên ở khung bên trái nhé!</div>'
               : appState.classes.map(c => {
                   const members = c.members || [];
-                  const memberUids = new Set(members.map(m => m.uid));
-                  const availableStudents = students.filter(s => !memberUids.has(s.uid));
+                  const pending = c.pendingRequests || [];
                   return `
-                    <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 space-y-4">
+                    <div class="bg-white rounded-3xl border-2 ${pending.length > 0 ? 'border-blushDeep/65' : 'border-creamSoft'} shadow-card p-5 space-y-4">
                       <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b-2 border-creamSoft pb-3">
                         <div>
                           <div class="flex flex-wrap items-center gap-2">
                             <span class="px-2.5 py-0.5 rounded-lg bg-lavender/45 text-lavenderDeep font-mono text-xs font-extrabold">${escapeHtml(c.code)}</span>
-                            <button onclick="copyTextToClipboard('${escapeJsInAttr(c.code)}', 'Đã sao chép mã lớp ${escapeJsInAttr(c.code)}!')" class="text-[11px] font-bold text-inkLight hover:text-lavenderDeep"><i class="fa-regular fa-copy"></i> Copy mã</button>
+                            <button onclick="copyTextToClipboard('${escapeJsInAttr(c.code)}', 'Đã sao chép mã lớp ${escapeJsInAttr(c.code)} để gửi học sinh!')" class="px-2 py-0.5 rounded-lg bg-creamSoft text-[11px] font-bold text-inkLight hover:text-lavenderDeep"><i class="fa-regular fa-copy"></i> Copy mã gửi HS</button>
                             ${c.schedule ? `<span class="px-2.5 py-0.5 rounded-lg bg-butter/60 text-butterDeep text-[11px] font-bold">🗓️ ${escapeHtml(c.schedule)}</span>` : ''}
                           </div>
                           <h3 class="font-display font-bold text-lg text-ink mt-1">${escapeHtml(c.name)}</h3>
                         </div>
-                        <div class="flex items-center gap-1.5 shrink-0">
+                        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button onclick="openClassGroupRoom('${escapeJsInAttr(c.code)}')" class="px-3 py-1.5 rounded-xl bg-skyPastel/70 hover:bg-skyPastel text-skyDeep font-extrabold text-xs">💬 Nhóm chat (${(c.messages || []).length})</button>
                           <button onclick="openQuickAssignForClass('${escapeJsInAttr(c.code)}')" class="px-3 py-1.5 rounded-xl bg-mint/60 hover:bg-mint text-mintDeep font-extrabold text-xs">+ Giao BTVN</button>
                           ${c.code !== 'CRIGE01' ? `<button onclick="confirmDeleteClass('${escapeJsInAttr(c.code)}')" class="px-2.5 py-1.5 rounded-xl bg-blush/45 hover:bg-blushDeep hover:text-white text-blushDeep font-bold text-xs" title="Xóa lớp"><i class="fa-solid fa-trash-can"></i></button>` : ''}
                         </div>
                       </div>
 
-                      <!-- Direct Student Picker -->
-                      <div class="space-y-2.5">
-                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                          <div class="text-xs font-extrabold text-ink">👥 Thành viên lớp (${members.length} học viên)</div>
-                          ${availableStudents.length > 0 ? `
-                            <div class="flex items-center gap-1.5">
-                              <select id="add-stu-${escapeHtml(c.code)}" class="px-2.5 py-1.5 rounded-xl border-2 border-mint/60 text-xs font-bold bg-cream/60 max-w-[210px]">
-                                <option value="">-- Chọn học viên thêm vào lớp --</option>
-                                ${availableStudents.map(s => `<option value="${escapeHtml(s.uid)}">${escapeHtml(s.name)} (${escapeHtml(s.email)})</option>`).join('')}
-                              </select>
-                              <button onclick="addStudentToClass('${escapeJsInAttr(c.code)}')" class="px-3 py-1.5 rounded-xl bg-mintDeep text-white font-bold text-xs shrink-0">+ Thêm</button>
-                            </div>
-                          ` : '<span class="text-[11px] text-inkLight">Chưa có thêm tài khoản học viên nào ngoài lớp này.</span>'}
+                      ${pending.length > 0 ? `
+                        <div class="p-3.5 rounded-2xl bg-butter/45 border-2 border-butter space-y-2.5">
+                          <div class="text-xs font-extrabold text-butterDeep">📩 Yêu cầu xin vào lớp đang chờ duyệt (${pending.length})</div>
+                          <div class="space-y-2">
+                            ${pending.map(req => `
+                              <div class="bg-white rounded-xl p-2.5 border border-butter/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                                <div class="text-xs">
+                                  <span class="font-extrabold text-ink">${escapeHtml(req.name)}</span>
+                                  <span class="text-inkLight ml-1">(${escapeHtml(req.email || '')})</span>
+                                  ${req.requestedAt ? `<div class="text-[10px] text-inkLight">Gửi lúc: ${escapeHtml(req.requestedAt)}</div>` : ''}
+                                </div>
+                                <div class="flex items-center gap-1.5 shrink-0">
+                                  <button data-sparkle="1" onclick="approveJoinRequest('${escapeJsInAttr(c.code)}', '${escapeJsInAttr(req.uid)}')" class="px-3 py-1.5 rounded-xl bg-mintDeep text-white font-bold text-xs">✅ Đồng ý</button>
+                                  <button onclick="rejectJoinRequest('${escapeJsInAttr(c.code)}', '${escapeJsInAttr(req.uid)}')" class="px-3 py-1.5 rounded-xl bg-blush/55 text-blushDeep font-bold text-xs">✕ Từ chối</button>
+                                </div>
+                              </div>
+                            `).join('')}
+                          </div>
                         </div>
+                      ` : `
+                        <div class="p-3 rounded-2xl bg-cream/65 border border-creamSoft text-[11px] font-bold text-inkLight">
+                          📩 Chưa có yêu cầu xin vào lớp mới. Hãy copy mã <span class="font-mono text-lavenderDeep font-extrabold">${escapeHtml(c.code)}</span> gửi cho học sinh để các em xin vào lớp và bạn bấm duyệt tại đây.
+                        </div>
+                      `}
 
+                      <div class="space-y-2">
+                        <div class="text-xs font-extrabold text-ink">👥 Học viên đã duyệt trong lớp (${members.length})</div>
                         ${members.length === 0
-                          ? '<div class="p-3 rounded-2xl bg-cream/70 text-xs text-inkLight">Chưa có học viên nào. Chọn học viên ở ô thả xuống phía trên để thêm trực tiếp vào lớp!</div>'
+                          ? '<div class="text-xs text-inkLight">Chưa có học viên nào trong lớp.</div>'
                           : `<div class="flex flex-wrap gap-2">${members.map(m => `
                               <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-lavender/20 border border-lavender/60 text-xs">
                                 <button onclick="openStudentDetailModal('${escapeJsInAttr(m.uid)}')" class="font-bold text-ink hover:text-lavenderDeep">${escapeHtml(m.name)}</button>
@@ -6338,17 +6854,45 @@
       const name = document.getElementById('cls-name').value.trim();
       let code = (document.getElementById('cls-code').value || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
       const schedule = (document.getElementById('cls-schedule')?.value || '').trim();
-      if (!code) {
-        code = 'LOP' + Math.random().toString(36).substring(2, 6).toUpperCase();
-      }
-      if (appState.classes.some(c => c.code === code)) {
-        showToast('Mã lớp đã tồn tại, hãy chọn mã khác!', 'warn');
-        return;
-      }
-      const newCls = { code, name, schedule, teacherUid: appState.currentUser.uid, members: [], homework: [] };
+      if (!code) code = 'CG' + Math.random().toString(36).substring(2, 6).toUpperCase();
+      if (appState.classes.some(c => c.code === code)) { showToast('Mã lớp đã tồn tại, hãy chọn mã khác!', 'warn'); return; }
+      const newCls = {
+        code, name, schedule,
+        teacherUid: appState.currentUser.uid,
+        teacherName: appState.currentUser.name,
+        teacherEmail: appState.currentUser.email,
+        members: [], pendingRequests: [], messages: [], homework: []
+      };
       appState.classes.unshift(newCls);
       await savePublicDoc('classes', code, newCls);
-      showToast('Đã tạo lớp ' + code + ' và đồng bộ Cloud! 🏫', 'success');
+      showToast(`Đã tạo lớp "${name}" với mã ${code}! Hãy copy mã gửi học sinh nhé 🏫`, 'success');
+      renderView();
+    };
+
+    window.approveJoinRequest = async (clsCode, uid) => {
+      await loadSharedCloudData();
+      const cls = appState.classes.find(c => c.code === clsCode);
+      if (!cls) return;
+      const req = (cls.pendingRequests || []).find(r => r.uid === uid);
+      if (!req) { renderView(); return; }
+      cls.pendingRequests = (cls.pendingRequests || []).filter(r => r.uid !== uid);
+      if (!cls.members) cls.members = [];
+      if (!cls.members.some(m => m.uid === req.uid)) {
+        cls.members.push({ uid: req.uid, name: req.name, email: req.email });
+      }
+      await savePublicDoc('classes', cls.code, cls);
+      showToast(`Đã đồng ý cho ${req.name} vào lớp ${cls.code}! 🎉`, 'success');
+      renderView();
+    };
+
+    window.rejectJoinRequest = async (clsCode, uid) => {
+      await loadSharedCloudData();
+      const cls = appState.classes.find(c => c.code === clsCode);
+      if (!cls) return;
+      const req = (cls.pendingRequests || []).find(r => r.uid === uid);
+      cls.pendingRequests = (cls.pendingRequests || []).filter(r => r.uid !== uid);
+      await savePublicDoc('classes', cls.code, cls);
+      showToast(`Đã từ chối yêu cầu của ${req ? req.name : 'học viên'}.`, 'info');
       renderView();
     };
 
@@ -6359,7 +6903,7 @@
         <div class="text-center space-y-3.5">
           <div class="text-3xl">🗑️</div>
           <h3 class="font-display text-lg font-bold text-ink">Xóa lớp ${escapeHtml(cls.name)}?</h3>
-          <p class="text-xs text-inkLight">Danh sách BTVN của lớp <strong>${escapeHtml(code)}</strong> sẽ bị xóa, tài khoản học viên vẫn giữ nguyên.</p>
+          <p class="text-xs text-inkLight">Nhóm chat và danh sách BTVN của lớp <strong>${escapeHtml(code)}</strong> sẽ bị xóa, tài khoản học viên vẫn giữ nguyên.</p>
           <div class="flex justify-center gap-2 pt-2">
             <button onclick="closeModal()" class="px-4 py-2 rounded-xl bg-creamSoft text-ink font-bold text-xs">Hủy</button>
             <button onclick="executeDeleteClass('${escapeJsInAttr(code)}')" class="px-5 py-2 rounded-xl bg-blushDeep text-white font-bold text-xs">Xóa lớp</button>
@@ -6373,22 +6917,6 @@
       appState.classes = appState.classes.filter(c => c.code !== code);
       await deletePublicDoc('classes', code);
       showToast('Đã xóa lớp ' + code + '.', 'info');
-      renderView();
-    };
-
-    window.addStudentToClass = async (clsCode) => {
-      const sel = document.getElementById('add-stu-' + clsCode);
-      const uid = sel ? sel.value : '';
-      if (!uid) { showToast('Hãy chọn một học viên trước khi bấm Thêm!', 'warn'); return; }
-      const cls = appState.classes.find(c => c.code === clsCode);
-      const stu = (appState.accounts || []).find(a => a.uid === uid);
-      if (!cls || !stu) return;
-      if (!cls.members) cls.members = [];
-      if (!cls.members.some(m => m.uid === stu.uid)) {
-        cls.members.push({ uid: stu.uid, name: stu.name, email: stu.email });
-        await savePublicDoc('classes', cls.code, cls);
-        showToast(`Đã thêm ${stu.name} vào lớp ${cls.code}! 🎉`, 'success');
-      }
       renderView();
     };
 
