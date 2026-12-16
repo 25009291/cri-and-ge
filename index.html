@@ -4447,54 +4447,117 @@
     }
 
     function renderCollocationQuizPanel(topic) {
-      const list = appState.ui.colQuizList;
-      const ans = appState.ui.colQuizAnswers;
-      const submitted = appState.ui.colQuizSubmitted;
-      let score = 0;
-      if (submitted) list.forEach((q, i) => { if (ans[i] === q.keyWord) score++; });
+      const list = appState.ui.colQuizList || [];
+      if (list.length === 0) {
+        return `<div class="bg-white rounded-3xl border-2 border-creamSoft p-8 text-center text-sm font-bold text-inkLight">Chưa có câu hỏi nào cho bộ lọc này.</div>`;
+      }
+      const ans = appState.ui.colQuizAnswers || {};
+      const submitted = !!appState.ui.colQuizSubmitted;
+      const idx = Math.min(appState.ui.colQuizIdx || 0, list.length - 1);
+      const answeredCount = Object.keys(ans).length;
+
+      if (submitted) {
+        let score = 0;
+        list.forEach((q, i) => { if (ans[i] === q.keyWord) score++; });
+        return `
+          <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 sm:p-6 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-mint/25 border border-mintDeep/40">
+              <div class="text-sm font-bold text-ink">
+                🎉 Kết quả <strong>${escapeHtml(topic.title)}</strong>:
+                <span class="text-mintDeep text-lg font-extrabold ml-1">${score} / ${list.length}</span> câu đúng
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button onclick="setColSubTab('study')" class="px-3.5 py-2 rounded-xl bg-white text-lavenderDeep font-bold text-xs border border-lavender/50">← Xem lại danh sách</button>
+                <button data-sparkle="1" onclick="startCollocationQuiz()" class="px-4 py-2 rounded-xl bg-butter/85 text-butterDeep font-bold text-xs">🔄 Xáo đề làm lại</button>
+              </div>
+            </div>
+
+            <div class="space-y-3">
+              ${list.map((q, i) => {
+                const picked = ans[i];
+                const ok = picked === q.keyWord;
+                return `
+                  <div class="p-4 rounded-2xl border-2 ${ok ? 'bg-mint/15 border-mintDeep/50' : 'bg-blush/15 border-blushDeep/50'} space-y-1.5">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-xs font-extrabold ${ok ? 'text-mintDeep' : 'text-blushDeep'}">${ok ? '✅' : '❌'} Câu ${i + 1}: ${escapeHtml(q.phrase)} — ${escapeHtml(q.meaning)}</span>
+                      <button onclick="speakText('${escapeJsInAttr(q.example)}', 'en-US')" class="w-8 h-8 rounded-xl bg-white text-skyDeep border border-creamSoft shrink-0"><i class="fa-solid fa-volume-high text-xs"></i></button>
+                    </div>
+                    <div class="text-xs text-ink">"${escapeHtml(q.example)}"</div>
+                    ${!ok ? `<div class="text-xs text-inkLight">Bạn chọn: <strong class="text-blushDeep">${escapeHtml(picked || 'Chưa chọn')}</strong> • Đáp án đúng: <strong class="text-mintDeep">${escapeHtml(q.keyWord)}</strong></div>` : ''}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      const q = list[idx];
+      const picked = ans[idx];
+      const safeKey = q.keyWord.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const blankedSentence = q.example.replace(new RegExp(safeKey, 'i'), '________');
+      const pct = Math.round(((idx + 1) / list.length) * 100);
 
       return `
-        <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 sm:p-6 space-y-4">
-          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3.5 rounded-2xl bg-lavender/20 border border-lavender">
-            <div class="text-xs sm:text-sm font-bold text-ink">
-              ${submitted
-                ? `🎉 Kết quả chủ đề <strong>${escapeHtml(topic.title)}</strong>: <span class="text-mintDeep text-base font-extrabold">${score} / ${list.length}</span>`
-                : `🎯 Chọn từ ghép (Collocation) tự nhiên nhất để hoàn thiện câu Band 7.5+ (${Object.keys(ans).length}/${list.length} câu)`}
+        <div class="max-w-2xl mx-auto bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 sm:p-6 space-y-5">
+          <!-- Header & Progress -->
+          <div class="space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="text-xs sm:text-sm font-extrabold text-lavenderDeep">
+                Câu ${idx + 1} / ${list.length} <span class="text-inkLight font-bold">• Đã làm ${answeredCount}/${list.length}</span>
+              </div>
+              <button onclick="setColSubTab('study')" class="px-3 py-1.5 rounded-xl bg-creamSoft text-inkLight hover:text-lavenderDeep font-bold text-xs">← Danh sách</button>
             </div>
-            <button onclick="setColSubTab('study')" class="px-3.5 py-1.5 rounded-xl bg-white text-lavenderDeep font-bold text-xs border border-lavender/50 self-start sm:self-auto">← Xem lại danh sách</button>
+            <div class="w-full h-2 rounded-full bg-creamSoft overflow-hidden">
+              <div class="h-full bg-gradient-to-r from-blushDeep to-lavenderDeep transition-all duration-300" style="width:${pct}%"></div>
+            </div>
+            <!-- Question Number Bar -->
+            <div class="flex flex-wrap gap-1.5 pt-1">
+              ${list.map((_, i) => {
+                const isCur = i === idx;
+                const isDone = ans[i] !== undefined;
+                const cls = isCur
+                  ? 'bg-lavenderDeep text-white ring-2 ring-lavender'
+                  : (isDone ? 'bg-mint/65 text-mintDeep' : 'bg-creamSoft text-inkLight hover:bg-lavender/30');
+                return `<button onclick="goColQuestion(${i})" class="w-8 h-8 rounded-xl text-xs font-extrabold ${cls}">${i + 1}</button>`;
+              }).join('')}
+            </div>
           </div>
 
-          <div class="space-y-3.5">
-            ${list.map((q, idx) => {
-              const picked = ans[idx];
-              const blankedSentence = q.example.replace(new RegExp(q.keyWord, 'i'), '________');
-              return `
-                <div class="p-4 rounded-2xl border-2 ${submitted ? (picked === q.keyWord ? 'bg-mint/15 border-mintDeep/60' : 'bg-blush/15 border-blushDeep/60') : 'bg-cream/60 border-creamSoft'} space-y-2.5">
-                  <div class="text-xs font-extrabold text-lavenderDeep">Câu ${idx + 1} • Nghĩa: ${escapeHtml(q.meaning)}</div>
-                  <div class="font-bold text-sm text-ink">${escapeHtml(blankedSentence)}</div>
-                  <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    ${q.options.map(opt => {
-                      let cls = 'bg-white border-lavender/40 text-ink hover:border-lavenderDeep';
-                      if (submitted) {
-                        if (opt === q.keyWord) cls = 'bg-mint/65 border-mintDeep font-extrabold text-ink';
-                        else if (picked === opt && opt !== q.keyWord) cls = 'bg-blush/65 border-blushDeep text-ink';
-                      } else if (picked === opt) {
-                        cls = 'bg-lavender/40 border-lavenderDeep text-lavenderDeep font-extrabold';
-                      }
-                      return `<button ${submitted ? 'disabled' : ''} onclick="pickColOption(${idx}, '${escapeJsInAttr(opt)}')" class="px-3 py-2 rounded-xl border-2 text-xs sm:text-sm ${cls}">${escapeHtml(opt)}</button>`;
-                    }).join('')}
-                  </div>
-                  ${submitted ? `<div class="text-xs text-inkLight bg-white/90 p-2.5 rounded-xl"><strong>Cụm chuẩn:</strong> <span class="text-lavenderDeep font-extrabold">${escapeHtml(q.phrase)}</span> — "${escapeHtml(q.example)}"</div>` : ''}
-                </div>
-              `;
-            }).join('')}
+          <!-- Single Question Card -->
+          <div class="p-5 rounded-2xl bg-cream/65 border-2 border-lavender/35 space-y-4">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="px-2.5 py-0.5 rounded-lg bg-butter/80 text-butterDeep text-[11px] font-extrabold">Band ${escapeHtml(q.band)}+</span>
+              <span class="px-2.5 py-0.5 rounded-lg text-[11px] font-extrabold ${q.skill === 'Speaking' ? 'bg-blush/50 text-blushDeep' : 'bg-skyPastel/70 text-skyDeep'}">${q.skill === 'Speaking' ? '🎤 Speaking' : '✍️ Writing'}</span>
+            </div>
+            <div>
+              <div class="text-xs font-extrabold text-lavenderDeep mb-1">Nghĩa tiếng Việt: ${escapeHtml(q.meaning)}</div>
+              <div class="font-bold text-base sm:text-lg text-ink leading-relaxed">${escapeHtml(blankedSentence)}</div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              ${q.options.map(opt => {
+                const active = picked === opt;
+                const cls = active
+                  ? 'bg-lavender/45 border-lavenderDeep text-lavenderDeep font-extrabold shadow-sm'
+                  : 'bg-white border-lavender/40 text-ink hover:border-lavenderDeep';
+                return `<button onclick="pickColOption(${idx}, '${escapeJsInAttr(opt)}')" class="px-4 py-3 rounded-2xl border-2 text-sm font-bold text-left ${cls}">${escapeHtml(opt)}</button>`;
+              }).join('')}
+            </div>
           </div>
 
-          <div class="flex justify-end gap-2 pt-2">
-            ${!submitted
-              ? `<button data-sparkle="1" onclick="submitCollocationQuiz()" class="px-6 py-3 rounded-2xl bg-gradient-to-r from-blushDeep to-lavenderDeep text-white font-bold text-sm shadow-card">Nộp bài & Chấm điểm</button>`
-              : `<button onclick="startCollocationQuiz()" class="px-5 py-2.5 rounded-2xl bg-butter/80 text-butterDeep font-bold text-sm">🔄 Xáo đề làm lại</button>`
-            }
+          <!-- Bottom Navigation -->
+          <div class="flex items-center justify-between gap-2 pt-1">
+            <button ${idx === 0 ? 'disabled' : ''} onclick="stepColQuestion(-1)" class="px-4 py-2.5 rounded-2xl bg-creamSoft text-ink font-bold text-xs sm:text-sm disabled:opacity-40">← Câu trước</button>
+            <div class="flex items-center gap-2">
+              ${idx < list.length - 1
+                ? `<button onclick="stepColQuestion(1)" class="px-5 py-2.5 rounded-2xl bg-lavenderDeep text-white font-bold text-xs sm:text-sm shadow-sm">Câu tiếp →</button>`
+                : ''
+              }
+              ${(idx === list.length - 1 || answeredCount === list.length)
+                ? `<button data-sparkle="1" onclick="submitCollocationQuiz()" class="px-5 py-2.5 rounded-2xl bg-gradient-to-r from-blushDeep to-lavenderDeep text-white font-bold text-xs sm:text-sm shadow-card">Nộp bài (${answeredCount}/${list.length})</button>`
+                : ''
+              }
+            </div>
           </div>
         </div>
       `;
@@ -4531,6 +4594,13 @@
     window.setColSearch = (val) => { appState.ui.colSearch = val; renderView(); };
     window.setColSkillFilter = (sk) => { appState.ui.colSkillFilter = sk; renderView(); };
     window.setColSubTab = (tab) => { appState.ui.colSubTab = tab; renderView(); };
+    window.goColQuestion = (i) => { appState.ui.colQuizIdx = i; renderView(); };
+    window.stepColQuestion = (delta) => {
+      const n = (appState.ui.colQuizList || []).length;
+      if (!n) return;
+      appState.ui.colQuizIdx = Math.max(0, Math.min(n - 1, (appState.ui.colQuizIdx || 0) + delta));
+      renderView();
+    };
     window.startCollocationQuiz = () => {
       const viewAll = !appState.currentUser?.isGuest && !!appState.ui.colViewAll;
       const skillFilter = appState.ui.colSkillFilter;
@@ -4545,6 +4615,7 @@
         options: shuffleArray([it.keyWord, ...(it.distractors || ['make', 'do', 'get'])])
       }));
       appState.ui.colQuizAnswers = {};
+      appState.ui.colQuizIdx = 0;
       appState.ui.colQuizSubmitted = false;
       appState.ui.colSubTab = 'quiz';
       renderView();
