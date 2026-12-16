@@ -8315,6 +8315,1125 @@
       else playSound('correct');
       renderView();
     };
+    // =========================================================================
+    // 18. PROCTORED EXAM SYSTEM (ASSIGN TESTS + ANTI-CHEAT LEAVE/TIME TRACKING)
+    // =========================================================================
+    const EXAMS_COL = 'proctored_exams';
+    const SUBS_COL = 'proctored_submissions';
+    const EXAMS_LOCAL_KEY = 'cri_proctored_exams_v1';
+    const SUBS_LOCAL_KEY = 'cri_proctored_subs_v1';
+
+    const examCenterState = {
+      open: false,
+      mode: 'list',
+      exams: [],
+      submissions: [],
+      selectedExamId: null,
+      monitorTimer: null,
+      loading: false,
+      createSource: 'basic',
+      session: null
+    };
+
+    function saveExamLocalCache() {
+      try {
+        localStorage.setItem(EXAMS_LOCAL_KEY, JSON.stringify(examCenterState.exams));
+        localStorage.setItem(SUBS_LOCAL_KEY, JSON.stringify(examCenterState.submissions));
+      } catch (_) {}
+    }
+
+    function loadExamLocalCache() {
+      try {
+        const eRaw = localStorage.getItem(EXAMS_LOCAL_KEY);
+        const sRaw = localStorage.getItem(SUBS_LOCAL_KEY);
+        if (eRaw) examCenterState.exams = JSON.parse(eRaw) || [];
+        if (sRaw) examCenterState.submissions = JSON.parse(sRaw) || [];
+      } catch (_) {}
+    }
+
+    async function fetchProctoredCloudData(silent = true) {
+      loadExamLocalCache();
+      examCenterState.loading = true;
+      if (!silent && examCenterState.open) renderExamOverlay();
+      try {
+        if (firebaseReady && db) {
+          await ensureFirestoreAuth();
+          const [eSnap, sSnap] = await Promise.all([
+            getDocs(collection(db, 'artifacts', appId, 'public', 'data', EXAMS_COL)),
+            getDocs(collection(db, 'artifacts', appId, 'public', 'data', SUBS_COL))
+          ]);
+          const eList = [];
+          eSnap.forEach(d => { if (d.data()) eList.push(d.data()); });
+          const sList = [];
+          sSnap.forEach(d => { if (d.data()) sList.push(d.data()); });
+          eList.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+          sList.sort((a, b) => (b.updatedAt || b.submittedAt || b.startedAt || 0) - (a.updatedAt || a.submittedAt || a.startedAt || 0));
+          examCenterState.exams = eList;
+          examCenterState.submissions = sList;
+          saveExamLocalCache();
+        }
+      } catch (err) {
+        console.warn('fetchProctoredCloudData warning:', err.message);
+      } finally {
+        examCenterState.loading = false;
+        if (!silent) showToast('Đã đồng bộ danh sách bài Test & giám sát từ Cloud! 📝', 'success');
+        if (examCenterState.open && examCenterState.mode !== 'take') renderExamOverlay();
+        syncExamEntryButtons();
+      }
+    }
+    window.refreshProctoredData = () => fetchProctoredCloudData(false);
+
+    async function saveProctoredDoc(colName, docId, data) {
+      if (colName === EXAMS_COL) {
+        const idx = examCenterState.exams.findIndex(x => x.id === docId);
+        if (idx >= 0) examCenterState.exams[idx] = data;
+        else examCenterState.exams.unshift(data);
+      } else {
+        const idx = examCenterState.submissions.findIndex(x => x.id === docId);
+        if (idx >= 0) examCenterState.submissions[idx] = data;
+        else examCenterState.submissions.unshift(data);
+      }
+      saveExamLocalCache();
+      if (!firebaseReady || !db) return;
+      try {
+        await ensureFirestoreAuth();
+        await setDoc(doc(db, 'artifacts', appId, 'public', 'data', colName, String(docId)), data);
+      } catch (err) {
+        console.warn('saveProctoredDoc warning:', err.message);
+      }
+    }
+
+    async function deleteProctoredDoc(colName, docId) {
+      if (colName === EXAMS_COL) {
+        examCenterState.exams = examCenterState.exams.filter(x => x.id !== docId);
+      } else {
+        examCenterState.submissions = examCenterState.submissions.filter(x => x.id !== docId);
+      }
+      saveExamLocalCache();
+      if (!firebaseReady || !db) return;
+      try {
+        await ensureFirestoreAuth();
+        await deleteDoc(doc(db, 'artifacts', appId, 'public', 'data', colName, String(docId)));
+      } catch (err) {
+        console.warn('deleteProctoredDoc warning:', err.message);
+      }
+    }
+
+    function isExamTeacher() {
+      const u = appState.currentUser;
+      return !!(u && (u.isSuperAdmin || u.role === 'teacher'));
+    }
+
+    function getStudentClassCodes() {
+      const u = appState.currentUser;
+      if (!u) return [];
+      return (appState.classes || [])
+        .filter(c => (c.members || []).some(m => m.uid === u.uid))
+        .map(c => c.code);
+    }
+
+    function getAssignedExamsForCurrentStudent() {
+      const codes = new Set(getStudentClassCodes());
+      return (examCenterState.exams || []).filter(e => e.isOpen !== false && codes.has(e.classCode));
+    }
+
+    function formatClockHMS(ts) {
+      const d = ts ? new Date(ts) : new Date();
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+    }
+
+    function formatDurationSec(totalSec) {
+      const s = Math.max(0, Math.round(Number(totalSec) || 0));
+      if (s < 60) return `${s} giây`;
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return r > 0 ? `${m} phút ${r} giây` : `${m} phút`;
+    }
+
+    function formatCountdown(sec) {
+      const s = Math.max(0, Math.floor(sec));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+    }
+
+    // ---------- ANTI-CHEAT FOCUS & VISIBILITY MONITOR ----------
+    function detachExamAntiCheat() {
+      const sess = examCenterState.session;
+      if (!sess) return;
+      if (sess.tickTimer) { clearInterval(sess.tickTimer); sess.tickTimer = null; }
+      if (sess.blurDelayTimer) { clearTimeout(sess.blurDelayTimer); sess.blurDelayTimer = null; }
+      if (sess.handlers) {
+        document.removeEventListener('visibilitychange', sess.handlers.onVis);
+        window.removeEventListener('blur', sess.handlers.onBlur);
+        window.removeEventListener('focus', sess.handlers.onFocus);
+        document.removeEventListener('copy', sess.handlers.onCopy);
+        document.removeEventListener('cut', sess.handlers.onCopy);
+        document.removeEventListener('contextmenu', sess.handlers.onContext);
+        window.removeEventListener('beforeunload', sess.handlers.onUnload);
+      }
+    }
+
+    function attachExamAntiCheat() {
+      const sess = examCenterState.session;
+      if (!sess) return;
+
+      const recordLeaveStart = (reason) => {
+        if (!sess.active || sess.awayStartTs) return;
+        sess.awayStartTs = Date.now();
+        sess.awayReason = reason;
+        sess.leaveCount += 1;
+        persistLiveExamSession(false);
+      };
+
+      const recordReturn = () => {
+        if (sess.blurDelayTimer) { clearTimeout(sess.blurDelayTimer); sess.blurDelayTimer = null; }
+        if (!sess.active || !sess.awayStartTs) return;
+        const returnedTs = Date.now();
+        const durSec = Math.max(1, Math.round((returnedTs - sess.awayStartTs) / 1000));
+        sess.totalAwaySec += durSec;
+        if (durSec > sess.maxSingleAwaySec) sess.maxSingleAwaySec = durSec;
+        sess.awayLogs.push({
+          index: sess.leaveCount,
+          leftAt: formatClockHMS(sess.awayStartTs),
+          returnedAt: formatClockHMS(returnedTs),
+          durationSec: durSec,
+          reason: sess.awayReason || 'Rời khỏi trang làm bài'
+        });
+        sess.awayStartTs = null;
+        sess.awayReason = '';
+        persistLiveExamSession(false);
+        updateLiveExamHeaderBadges();
+
+        const warnBanner = document.getElementById('cg-exam-cheat-alert');
+        if (warnBanner) {
+          warnBanner.classList.remove('hidden');
+          warnBanner.innerHTML = `⚠️ <strong>Cảnh báo giám sát:</strong> Bạn vừa rời khỏi trang làm bài (<strong>Lần ${sess.leaveCount}</strong> — kéo dài <strong>${formatDurationSec(durSec)}</strong>, tổng thời gian rời trang: <strong>${formatDurationSec(sess.totalAwaySec)}</strong>). Lịch sử đã được gửi tự động cho Giáo viên!`;
+        }
+        playSound('wrong');
+        showToast(`⚠️ Ghi nhận rời trang lần ${sess.leaveCount} (${durSec} giây)!`, 'warn');
+
+        if (sess.exam.autoSubmitOnMax && sess.exam.maxLeaves > 0 && sess.leaveCount >= sess.exam.maxLeaves) {
+          showToast(`Bạn đã rời trang ${sess.leaveCount}/${sess.exam.maxLeaves} lần — hệ thống tự động nộp bài!`, 'error');
+          window.submitActiveProctoredExam(true);
+        }
+      };
+
+      const onVis = () => {
+        if (!sess.active) return;
+        if (document.hidden) {
+          if (sess.blurDelayTimer) { clearTimeout(sess.blurDelayTimer); sess.blurDelayTimer = null; }
+          recordLeaveStart('Chuyển tab hoặc thu nhỏ trình duyệt');
+        } else {
+          recordReturn();
+        }
+      };
+
+      const onBlur = () => {
+        if (!sess.active || document.hidden || sess.awayStartTs) return;
+        if (sess.blurDelayTimer) clearTimeout(sess.blurDelayTimer);
+        sess.blurDelayTimer = setTimeout(() => {
+          if (sess.active && !document.hasFocus() && !sess.awayStartTs) {
+            recordLeaveStart('Chuyển sang cửa sổ / ứng dụng khác');
+          }
+        }, 350);
+      };
+
+      const onFocus = () => {
+        if (!sess.active) return;
+        if (!document.hidden) recordReturn();
+      };
+
+      const onCopy = (e) => {
+        if (!sess.active) return;
+        e.preventDefault();
+        sess.copyAttempts += 1;
+        persistLiveExamSession(false);
+        showToast('🚫 Không được sao chép nội dung khi đang làm bài kiểm tra!', 'warn');
+      };
+
+      const onContext = (e) => {
+        if (!sess.active) return;
+        const overlay = document.getElementById('cg-exam-overlay');
+        if (overlay && overlay.contains(e.target)) e.preventDefault();
+      };
+
+      const onUnload = (e) => {
+        if (!sess.active) return;
+        e.preventDefault();
+        e.returnValue = 'Bạn đang làm bài kiểm tra. Nếu thoát ngay hệ thống sẽ ghi nhận rời trang!';
+      };
+
+      sess.handlers = { onVis, onBlur, onFocus, onCopy, onContext, onUnload };
+      document.addEventListener('visibilitychange', onVis);
+      window.addEventListener('blur', onBlur);
+      window.addEventListener('focus', onFocus);
+      document.addEventListener('copy', onCopy);
+      document.addEventListener('cut', onCopy);
+      document.addEventListener('contextmenu', onContext);
+      window.addEventListener('beforeunload', onUnload);
+
+      sess.tickTimer = setInterval(() => {
+        if (!sess.active) return;
+        const elapsed = Math.floor((Date.now() - sess.startedAt) / 1000);
+        const remain = Math.max(0, sess.durationSec - elapsed);
+        const timerEl = document.getElementById('cg-exam-countdown');
+        if (timerEl) {
+          timerEl.textContent = formatCountdown(remain);
+          if (remain <= 60) timerEl.classList.add('text-blushDeep', 'animate-pulse');
+        }
+        if (remain <= 0) {
+          showToast('⏰ Hết thời gian làm bài! Hệ thống tự động nộp bài.', 'info');
+          window.submitActiveProctoredExam(true);
+        }
+      }, 1000);
+    }
+
+    function updateLiveExamHeaderBadges() {
+      const sess = examCenterState.session;
+      if (!sess) return;
+      const lc = document.getElementById('cg-exam-leave-count');
+      const la = document.getElementById('cg-exam-away-sec');
+      if (lc) lc.textContent = String(sess.leaveCount);
+      if (la) la.textContent = formatDurationSec(sess.totalAwaySec);
+    }
+
+    async function persistLiveExamSession(isFinal = false) {
+      const sess = examCenterState.session;
+      const u = appState.currentUser;
+      if (!sess || !u) return;
+
+      let score = 0;
+      const questions = sess.exam.questions || [];
+      if (isFinal) {
+        questions.forEach((q, idx) => {
+          const ua = sess.answers[idx];
+          if (q.type === 'fill') {
+            const norm = String(ua || '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/’/g, "'");
+            const acc = Array.isArray(q.accept) ? q.accept : [q.answer];
+            if (norm && acc.some(a => String(a || '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/’/g, "'") === norm)) score++;
+          } else {
+            if (ua === q.answer) score++;
+          }
+        });
+      }
+
+      const subDoc = {
+        id: `${sess.exam.id}__${u.uid}`,
+        examId: sess.exam.id,
+        examTitle: sess.exam.title,
+        classCode: sess.exam.classCode,
+        studentUid: u.uid,
+        studentName: u.name,
+        studentEmail: u.email || '',
+        status: isFinal ? 'submitted' : 'in_progress',
+        startedAt: sess.startedAt,
+        submittedAt: isFinal ? Date.now() : null,
+        updatedAt: Date.now(),
+        score: isFinal ? score : null,
+        total: questions.length,
+        leaveCount: sess.leaveCount,
+        totalAwaySec: sess.totalAwaySec,
+        maxSingleAwaySec: sess.maxSingleAwaySec,
+        copyAttempts: sess.copyAttempts,
+        currentlyAway: !!sess.awayStartTs,
+        awayLogs: sess.awayLogs,
+        answers: sess.answers
+      };
+      await saveProctoredDoc(SUBS_COL, subDoc.id, subDoc);
+      return subDoc;
+    }
+
+    // ---------- OVERLAY MOUNT & ROUTING ----------
+    function ensureExamOverlayDom() {
+      let el = document.getElementById('cg-exam-overlay');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'cg-exam-overlay';
+        el.className = 'hidden fixed inset-0 z-[9500] bg-cream overflow-y-auto';
+        document.body.appendChild(el);
+      }
+      return el;
+    }
+
+    function stopExamMonitorPolling() {
+      if (examCenterState.monitorTimer) {
+        clearInterval(examCenterState.monitorTimer);
+        examCenterState.monitorTimer = null;
+      }
+    }
+
+    window.openProctoredExamCenter = async (initialMode = 'list', examId = null) => {
+      if (!appState.currentUser || appState.currentUser.isGuest) {
+        openGuestLockModal('làm bài kiểm tra được giao');
+        return;
+      }
+      ensureExamOverlayDom();
+      examCenterState.open = true;
+      examCenterState.mode = initialMode;
+      if (examId) examCenterState.selectedExamId = examId;
+      document.getElementById('cg-exam-overlay').classList.remove('hidden');
+      document.body.style.overflow = 'hidden';
+      renderExamOverlay();
+      await fetchProctoredCloudData(true);
+      if (initialMode === 'monitor') startExamMonitorPolling();
+    };
+
+    window.closeProctoredExamCenter = () => {
+      if (examCenterState.session && examCenterState.session.active) {
+        showToast('Bạn đang làm bài Test! Hãy bấm Nộp bài để hoàn thành trước khi thoát.', 'warn');
+        return;
+      }
+      stopExamMonitorPolling();
+      examCenterState.open = false;
+      const el = document.getElementById('cg-exam-overlay');
+      if (el) el.classList.add('hidden');
+      document.body.style.overflow = '';
+    };
+
+    function startExamMonitorPolling() {
+      stopExamMonitorPolling();
+      examCenterState.monitorTimer = setInterval(() => {
+        if (examCenterState.open && examCenterState.mode === 'monitor') {
+          fetchProctoredCloudData(true);
+        } else {
+          stopExamMonitorPolling();
+        }
+      }, 6000);
+    }
+
+    window.setExamCenterMode = (mode, examId = null) => {
+      stopExamMonitorPolling();
+      examCenterState.mode = mode;
+      if (examId !== null) examCenterState.selectedExamId = examId;
+      renderExamOverlay();
+      if (mode === 'monitor') {
+        fetchProctoredCloudData(true);
+        startExamMonitorPolling();
+      }
+    };
+
+    function renderExamOverlay() {
+      const el = ensureExamOverlayDom();
+      if (!examCenterState.open) return;
+      const teacher = isExamTeacher();
+
+      let inner = '';
+      if (examCenterState.mode === 'take' && examCenterState.session) {
+        inner = renderStudentTakeExamView();
+      } else if (examCenterState.mode === 'result') {
+        inner = renderStudentExamResultView();
+      } else if (teacher && examCenterState.mode === 'create') {
+        inner = renderTeacherCreateExamView();
+      } else if (teacher && examCenterState.mode === 'monitor') {
+        inner = renderTeacherMonitorExamView();
+      } else {
+        inner = teacher ? renderTeacherExamListView() : renderStudentExamListView();
+      }
+
+      const prevScroll = examCenterState.mode === 'take' ? el.scrollTop : 0;
+      el.innerHTML = `<div class="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-7">${inner}</div>`;
+      if (prevScroll) el.scrollTop = prevScroll;
+    }
+
+    // ---------- TEACHER: LIST, CREATE, MONITOR ----------
+    function renderTeacherExamListView() {
+      const exams = examCenterState.exams || [];
+      return `
+        <div class="space-y-6">
+          <div class="rounded-[2rem] bg-gradient-to-r from-blush/65 via-lavender/60 to-skyPastel/60 border-2 border-white shadow-soft p-5 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <span class="inline-block px-3 py-1 rounded-full bg-white/85 text-blushDeep font-extrabold text-xs mb-2">🛡️ Hệ thống Giao & Giám sát Bài Test Chống Gian Lận</span>
+              <h1 class="font-display text-2xl sm:text-3xl font-bold text-ink">Quản Lý Bài Kiểm Tra & Theo Dõi Rời Trang</h1>
+              <p class="text-xs sm:text-sm text-inkLight mt-1">Giao bài kiểm tra có bấm giờ cho lớp, tự động ghi nhận số lần học sinh thoát/chuyển tab, số giây rời trang và lịch sử từng lần.</p>
+            </div>
+            <div class="flex flex-wrap gap-2 shrink-0">
+              <button onclick="refreshProctoredData()" class="px-4 py-2.5 rounded-2xl bg-white text-skyDeep font-extrabold text-xs shadow-sm"><i class="fa-solid fa-arrows-rotate ${examCenterState.loading ? 'fa-spin' : ''} mr-1"></i> Đồng bộ</button>
+              <button data-sparkle="1" onclick="setExamCenterMode('create')" class="px-4 py-2.5 rounded-2xl bg-gradient-to-r from-lavenderDeep to-blushDeep text-white font-extrabold text-xs shadow-sm">➕ Tạo & Giao bài Test</button>
+              <button onclick="closeProctoredExamCenter()" class="px-4 py-2.5 rounded-2xl bg-ink text-white font-extrabold text-xs">✕ Đóng</button>
+            </div>
+          </div>
+
+          ${exams.length === 0
+            ? `<div class="bg-white rounded-3xl border-2 border-creamSoft p-10 text-center space-y-3">
+                 <div class="text-4xl">📝</div>
+                 <div class="font-display font-bold text-lg text-ink">Chưa có bài kiểm tra nào được giao</div>
+                 <p class="text-xs text-inkLight">Bấm nút <strong>➕ Tạo & Giao bài Test</strong> ở góc trên để tạo bài test có giám sát rời trang cho lớp học nhé!</p>
+               </div>`
+            : `<div class="grid grid-cols-1 md:grid-cols-2 gap-4">${exams.map(ex => {
+                const subs = (examCenterState.submissions || []).filter(s => s.examId === ex.id);
+                const submittedCnt = subs.filter(s => s.status === 'submitted').length;
+                const liveCnt = subs.filter(s => s.status === 'in_progress').length;
+                const flaggedCnt = subs.filter(s => (s.leaveCount || 0) > 0).length;
+                return `
+                  <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 flex flex-col justify-between gap-4">
+                    <div class="space-y-2">
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex items-center gap-1.5">
+                          <span class="px-2.5 py-0.5 rounded-lg bg-lavender/45 text-lavenderDeep font-mono text-xs font-extrabold">${escapeHtml(ex.classCode)}</span>
+                          <span class="px-2.5 py-0.5 rounded-lg ${ex.isOpen !== false ? 'bg-mint/60 text-mintDeep' : 'bg-creamSoft text-inkLight'} text-[11px] font-extrabold">${ex.isOpen !== false ? '🟢 Đang mở' : '🔒 Đã đóng'}</span>
+                        </div>
+                        <span class="text-[11px] font-bold text-inkLight">⏱️ ${ex.durationMin} phút • ${(ex.questions || []).length} câu</span>
+                      </div>
+                      <h3 class="font-display font-bold text-lg text-ink">${escapeHtml(ex.title)}</h3>
+                      <div class="text-xs text-inkLight">Lớp: <strong>${escapeHtml(ex.className || ex.classCode)}</strong></div>
+                      <div class="flex flex-wrap gap-2 pt-1 text-[11px] font-extrabold">
+                        <span class="px-2.5 py-1 rounded-xl bg-skyPastel/55 text-skyDeep">✅ Đã nộp: ${submittedCnt}</span>
+                        ${liveCnt > 0 ? `<span class="px-2.5 py-1 rounded-xl bg-mint/60 text-mintDeep animate-pulse">● Đang làm: ${liveCnt}</span>` : ''}
+                        <span class="px-2.5 py-1 rounded-xl ${flaggedCnt > 0 ? 'bg-blush/60 text-blushDeep' : 'bg-creamSoft text-inkLight'}">🚨 Có rời trang: ${flaggedCnt}</span>
+                      </div>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-2 pt-2 border-t-2 border-creamSoft">
+                      <button data-sparkle="1" onclick="setExamCenterMode('monitor', '${escapeJsInAttr(ex.id)}')" class="flex-1 py-2.5 rounded-xl bg-lavenderDeep text-white font-bold text-xs">📊 Xem điểm & Nhật ký rời trang</button>
+                      <button onclick="toggleProctoredExamOpen('${escapeJsInAttr(ex.id)}')" class="px-3 py-2.5 rounded-xl bg-butter/75 text-butterDeep font-bold text-xs">${ex.isOpen !== false ? 'Đóng đề' : 'Mở lại'}</button>
+                      <button onclick="deleteProctoredExam('${escapeJsInAttr(ex.id)}')" class="px-3 py-2.5 rounded-xl bg-blush/50 text-blushDeep font-bold text-xs" title="Xóa đề"><i class="fa-solid fa-trash-can"></i></button>
+                    </div>
+                  </div>
+                `;
+              }).join('')}</div>`
+          }
+        </div>
+      `;
+    }
+
+    window.setExamCreateSource = (src) => {
+      examCenterState.createSource = src;
+      renderExamOverlay();
+    };
+
+    function renderTeacherCreateExamView() {
+      const src = examCenterState.createSource || 'basic';
+      const classes = appState.classes || [];
+      return `
+        <div class="max-w-3xl mx-auto space-y-5">
+          <div class="flex items-center justify-between">
+            <button onclick="setExamCenterMode('list')" class="px-4 py-2 rounded-xl bg-white border-2 border-creamSoft text-ink font-bold text-xs">← Quay lại danh sách</button>
+            <button onclick="closeProctoredExamCenter()" class="px-4 py-2 rounded-xl bg-ink text-white font-bold text-xs">✕ Đóng</button>
+          </div>
+
+          <form onsubmit="handleCreateProctoredExam(event)" class="bg-white rounded-3xl border-2 border-lavender/65 shadow-card p-6 space-y-4">
+            <div>
+              <h2 class="font-display text-xl font-bold text-ink">➕ Tạo & Giao Bài Test Có Giám Sát Rời Trang</h2>
+              <p class="text-xs text-inkLight mt-0.5">Khi học sinh bắt đầu làm bài, hệ thống sẽ tự đếm giờ, khóa copy và ghi lại chi tiết từng lần học sinh chuyển tab / rời cửa sổ.</p>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div>
+                <label class="block text-xs font-extrabold text-inkLight mb-1">Giao cho lớp *</label>
+                <select id="pex-class" required class="w-full px-3.5 py-2.5 rounded-xl border-2 border-lavender/50 text-xs font-bold bg-cream/55">
+                  ${classes.map(c => `<option value="${escapeHtml(c.code)}">${escapeHtml(c.name)} (${escapeHtml(c.code)})</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-extrabold text-inkLight mb-1">Tên bài kiểm tra *</label>
+                <input id="pex-title" required type="text" placeholder="VD: Kiểm tra 15p — Thì Hiện Tại & Quá Khứ" class="w-full px-3.5 py-2.5 rounded-xl border-2 border-lavender/50 text-xs font-semibold bg-cream/55" />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+              <div>
+                <label class="block text-xs font-extrabold text-inkLight mb-1">Thời gian làm bài (phút)</label>
+                <input id="pex-duration" type="number" min="2" max="180" value="15" required class="w-full px-3.5 py-2.5 rounded-xl border-2 border-lavender/50 text-xs font-bold bg-cream/55" />
+              </div>
+              <div>
+                <label class="block text-xs font-extrabold text-inkLight mb-1">Ngưỡng cảnh báo rời trang</label>
+                <input id="pex-max-leaves" type="number" min="0" max="50" value="3" class="w-full px-3.5 py-2.5 rounded-xl border-2 border-lavender/50 text-xs font-bold bg-cream/55" />
+              </div>
+              <div class="flex items-end pb-1">
+                <label class="flex items-center gap-2 text-xs font-bold text-ink cursor-pointer">
+                  <input id="pex-auto-submit" type="checkbox" class="w-4 h-4 accent-blushDeep" />
+                  <span>Tự nộp bài khi chạm ngưỡng</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="space-y-2.5 pt-1">
+              <label class="block text-xs font-extrabold text-inkLight">Chọn nguồn câu hỏi cho bài Test</label>
+              <div class="grid grid-cols-3 gap-2">
+                <button type="button" onclick="setExamCreateSource('basic')" class="py-2.5 rounded-xl border-2 text-xs font-extrabold ${src === 'basic' ? 'bg-lavender/35 border-lavenderDeep text-lavenderDeep' : 'bg-cream/50 border-creamSoft text-inkLight'}">🌱 Kho Ngữ pháp</button>
+                <button type="button" onclick="setExamCreateSource('collocations')" class="py-2.5 rounded-xl border-2 text-xs font-extrabold ${src === 'collocations' ? 'bg-mint/45 border-mintDeep text-mintDeep' : 'bg-cream/50 border-creamSoft text-inkLight'}">✨ Kho Collocation</button>
+                <button type="button" onclick="setExamCreateSource('custom')" class="py-2.5 rounded-xl border-2 text-xs font-extrabold ${src === 'custom' ? 'bg-blush/40 border-blushDeep text-blushDeep' : 'bg-cream/50 border-creamSoft text-inkLight'}">✍️ Tự soạn đề</button>
+              </div>
+            </div>
+
+            ${src === 'basic' ? `
+              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 rounded-2xl bg-cream/65 border border-lavender/45">
+                <div class="sm:col-span-2">
+                  <label class="block text-xs font-bold text-inkLight mb-1">Chọn bài Ngữ pháp / Thì</label>
+                  <select id="pex-basic-id" class="w-full px-3 py-2.5 rounded-xl border-2 border-lavender/50 text-xs font-bold bg-white">
+                    ${(appState.basicLessons || []).map(l => `<option value="${escapeHtml(l.id)}">${escapeHtml(l.title)} (${(l.quiz || []).length} câu)</option>`).join('')}
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-xs font-bold text-inkLight mb-1">Số câu lấy ra (trộn ngẫu nhiên)</label>
+                  <select id="pex-q-count" class="w-full px-3 py-2.5 rounded-xl border-2 border-lavender/50 text-xs font-bold bg-white">
+                    <option value="10">10 câu</option>
+                    <option value="15" selected>15 câu</option>
+                    <option value="20">20 câu</option>
+                    <option value="30">Toàn bộ (tối đa 30 câu)</option>
+                  </select>
+                </div>
+              </div>
+            ` : src === 'collocations' ? `
+              <div class="p-4 rounded-2xl bg-cream/65 border border-mint/55">
+                <label class="block text-xs font-bold text-inkLight mb-1">Chọn chủ đề Collocation IELTS</label>
+                <select id="pex-col-id" class="w-full px-3 py-2.5 rounded-xl border-2 border-mint/60 text-xs font-bold bg-white">
+                  ${(appState.collocationTopics || []).map(t => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.title)} — ${escapeHtml(t.viTitle)} (${(t.quiz || []).length} câu)</option>`).join('')}
+                </select>
+              </div>
+            ` : `
+              <div class="p-4 rounded-2xl bg-cream/65 border border-blush/55 space-y-2">
+                <div class="text-[11px] font-mono bg-white p-2.5 rounded-xl border border-creamSoft text-ink leading-relaxed">
+                  <strong>Mỗi câu 1 dòng theo mẫu:</strong><br/>
+                  • <strong>MCQ | Câu hỏi | A; B; C; D | A</strong> (đáp án đúng A/B/C/D)<br/>
+                  • <strong>FILL | She (go) ___ to school daily. | goes</strong>
+                </div>
+                <textarea id="pex-custom-qs" required rows="7" placeholder="MCQ | She ___ to school every day. | go; goes; going; went | B&#10;FILL | Yesterday I (buy) ___ a new book. | bought" class="w-full p-3 rounded-xl border-2 border-lavender/50 font-mono text-xs bg-white"></textarea>
+              </div>
+            `}
+
+            <button data-sparkle="1" type="submit" class="w-full py-3 rounded-2xl bg-gradient-to-r from-lavenderDeep to-blushDeep text-white font-bold text-sm shadow-card">
+              🚀 Phát bài Test cho cả lớp ngay
+            </button>
+          </form>
+        </div>
+      `;
+    }
+
+    function renderTeacherMonitorExamView() {
+      const ex = (examCenterState.exams || []).find(x => x.id === examCenterState.selectedExamId);
+      if (!ex) return renderTeacherExamListView();
+      const cls = (appState.classes || []).find(c => c.code === ex.classCode);
+      const members = (cls && cls.members) || [];
+      const subs = (examCenterState.submissions || []).filter(s => s.examId === ex.id);
+      const subByUid = new Map(subs.map(s => [s.studentUid, s]));
+
+      const allRows = [];
+      subs.forEach(s => allRows.push({ uid: s.studentUid, name: s.studentName, email: s.studentEmail, sub: s }));
+      members.forEach(m => {
+        if (!subByUid.has(m.uid)) allRows.push({ uid: m.uid, name: m.name, email: m.email, sub: null });
+      });
+
+      return `
+        <div class="space-y-5">
+          <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+            <div class="flex items-start gap-3">
+              <button onclick="setExamCenterMode('list')" class="px-3.5 py-2 rounded-xl bg-creamSoft text-ink font-bold text-xs shrink-0">← Quay lại</button>
+              <div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="px-2.5 py-0.5 rounded-lg bg-lavender/45 text-lavenderDeep font-mono text-xs font-extrabold">${escapeHtml(ex.classCode)}</span>
+                  <span class="text-xs font-bold text-mintDeep">● Tự cập nhật mỗi 6 giây</span>
+                </div>
+                <h2 class="font-display text-xl font-bold text-ink mt-1">${escapeHtml(ex.title)}</h2>
+                <p class="text-xs text-inkLight">Thời gian: ${ex.durationMin} phút • ${(ex.questions || []).length} câu • Ngưỡng cảnh báo: ${ex.maxLeaves || 0} lần rời trang</p>
+              </div>
+            </div>
+            <div class="flex gap-2 shrink-0">
+              <button onclick="refreshProctoredData()" class="px-4 py-2 rounded-xl bg-skyPastel/70 text-skyDeep font-extrabold text-xs"><i class="fa-solid fa-arrows-rotate mr-1"></i> Cập nhật ngay</button>
+              <button onclick="closeProctoredExamCenter()" class="px-4 py-2 rounded-xl bg-ink text-white font-bold text-xs">✕ Đóng</button>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 overflow-x-auto">
+            <h3 class="font-display font-bold text-base text-ink mb-3">🛡️ Bảng Giám Sát Học Sinh & Thống Kê Rời Trang (${allRows.length} học viên)</h3>
+            ${allRows.length === 0
+              ? '<div class="py-8 text-center text-xs font-bold text-inkLight">Chưa có học viên nào trong lớp hoặc chưa có lượt làm bài.</div>'
+              : `<table class="w-full text-left border-collapse min-w-[700px]">
+                  <thead>
+                    <tr class="border-b-2 border-creamSoft text-[11px] uppercase text-inkLight">
+                      <th class="py-2.5 px-3">Học sinh</th>
+                      <th class="py-2.5 px-3">Trạng thái</th>
+                      <th class="py-2.5 px-3">Điểm số</th>
+                      <th class="py-2.5 px-3">Số lần rời trang</th>
+                      <th class="py-2.5 px-3">Tổng thời gian rời</th>
+                      <th class="py-2.5 px-3">Copy</th>
+                      <th class="py-2.5 px-3 text-right">Chi tiết</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-creamSoft text-xs">
+                    ${allRows.map(row => {
+                      const s = row.sub;
+                      if (!s) {
+                        return `<tr>
+                          <td class="py-3 px-3"><div class="font-bold text-ink">${escapeHtml(row.name)}</div><div class="text-[10px] text-inkLight">${escapeHtml(row.email || '')}</div></td>
+                          <td class="py-3 px-3"><span class="px-2.5 py-1 rounded-full bg-creamSoft text-inkLight font-bold text-[11px]">⏳ Chưa làm</span></td>
+                          <td class="py-3 px-3 text-inkLight">—</td>
+                          <td class="py-3 px-3 text-inkLight">—</td>
+                          <td class="py-3 px-3 text-inkLight">—</td>
+                          <td class="py-3 px-3 text-inkLight">—</td>
+                          <td class="py-3 px-3 text-right text-inkLight">—</td>
+                        </tr>`;
+                      }
+                      const lc = s.leaveCount || 0;
+                      const badgeCls = lc === 0
+                        ? 'bg-mint/60 text-mintDeep'
+                        : (lc >= (ex.maxLeaves || 3) ? 'bg-blushDeep text-white' : 'bg-butter/85 text-butterDeep');
+                      return `<tr class="${lc >= (ex.maxLeaves || 3) ? 'bg-blush/10' : ''}">
+                        <td class="py-3 px-3">
+                          <div class="font-bold text-ink">${escapeHtml(row.name)}</div>
+                          <div class="text-[10px] text-inkLight">${escapeHtml(row.email || '')}</div>
+                        </td>
+                        <td class="py-3 px-3">
+                          ${s.status === 'submitted'
+                            ? `<span class="px-2.5 py-1 rounded-full bg-mint/60 text-mintDeep font-extrabold text-[11px]">✅ Đã nộp</span>`
+                            : (s.currentlyAway
+                                ? `<span class="px-2.5 py-1 rounded-full bg-blushDeep text-white font-extrabold text-[11px] animate-pulse">🚨 Đang rời trang!</span>`
+                                : `<span class="px-2.5 py-1 rounded-full bg-skyPastel/75 text-skyDeep font-extrabold text-[11px]">✍️ Đang làm bài</span>`)}
+                        </td>
+                        <td class="py-3 px-3 font-extrabold text-ink">
+                          ${s.status === 'submitted' ? `${s.score}/${s.total} (${Math.round((s.score / Math.max(1, s.total)) * 100)}%)` : 'Đang làm...'}
+                        </td>
+                        <td class="py-3 px-3">
+                          <span class="px-2.5 py-1 rounded-full font-extrabold text-[11px] ${badgeCls}">${lc} lần</span>
+                        </td>
+                        <td class="py-3 px-3 font-extrabold ${s.totalAwaySec > 0 ? 'text-blushDeep' : 'text-mintDeep'}">
+                          ${formatDurationSec(s.totalAwaySec || 0)}
+                          ${s.maxSingleAwaySec ? `<div class="text-[10px] font-semibold text-inkLight">Lâu nhất: ${formatDurationSec(s.maxSingleAwaySec)}</div>` : ''}
+                        </td>
+                        <td class="py-3 px-3 font-bold ${(s.copyAttempts || 0) > 0 ? 'text-blushDeep' : 'text-inkLight'}">${s.copyAttempts || 0} lần</td>
+                        <td class="py-3 px-3 text-right">
+                          <div class="inline-flex gap-1.5">
+                            <button onclick="openAwayLogModal('${escapeJsInAttr(s.id)}')" class="px-2.5 py-1 rounded-xl bg-lavender/40 text-lavenderDeep font-extrabold text-[11px]">Nhật ký (${(s.awayLogs || []).length})</button>
+                            <button onclick="resetStudentExamAttempt('${escapeJsInAttr(s.id)}')" class="px-2.5 py-1 rounded-xl bg-blush/45 text-blushDeep font-bold text-[11px]">Cho làm lại</button>
+                          </div>
+                        </td>
+                      </tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>`
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    window.openAwayLogModal = (subId) => {
+      const s = (examCenterState.submissions || []).find(x => x.id === subId);
+      if (!s) return;
+      const logs = s.awayLogs || [];
+      openModal(`
+        <div class="space-y-4">
+          <div class="border-b-2 border-creamSoft pb-3">
+            <h3 class="font-display text-lg font-bold text-ink">🚨 Nhật ký rời trang — ${escapeHtml(s.studentName)}</h3>
+            <p class="text-xs text-inkLight mt-0.5">Tổng cộng <strong>${s.leaveCount || 0} lần rời trang</strong> • Tổng thời gian rời: <strong class="text-blushDeep">${formatDurationSec(s.totalAwaySec || 0)}</strong> • Thử copy: <strong>${s.copyAttempts || 0} lần</strong></p>
+          </div>
+          ${logs.length === 0
+            ? '<div class="p-6 rounded-2xl bg-mint/25 text-center text-xs font-extrabold text-mintDeep">✅ Học sinh làm bài nghiêm túc, không ghi nhận lần rời trang nào!</div>'
+            : `<div class="space-y-2 max-h-72 overflow-y-auto pr-1">${logs.map((lg, i) => `
+                <div class="p-3 rounded-2xl bg-blush/15 border border-blushDeep/40 text-xs flex items-center justify-between gap-2">
+                  <div>
+                    <div class="font-extrabold text-blushDeep">Lần ${lg.index || (i + 1)}: Rời lúc ${escapeHtml(lg.leftAt)} → Quay lại ${escapeHtml(lg.returnedAt)}</div>
+                    <div class="text-[11px] text-inkLight mt-0.5">${escapeHtml(lg.reason || 'Rời trang')}</div>
+                  </div>
+                  <span class="px-2.5 py-1 rounded-xl bg-white border border-blushDeep/40 font-extrabold text-blushDeep shrink-0">${formatDurationSec(lg.durationSec)}</span>
+                </div>
+              `).join('')}</div>`
+          }
+        </div>
+      `);
+    };
+
+    window.handleCreateProctoredExam = async (e) => {
+      e.preventDefault();
+      const clsCode = document.getElementById('pex-class').value;
+      const cls = (appState.classes || []).find(c => c.code === clsCode);
+      const title = document.getElementById('pex-title').value.trim();
+      const durationMin = Math.max(2, parseInt(document.getElementById('pex-duration').value, 10) || 15);
+      const maxLeaves = Math.max(0, parseInt(document.getElementById('pex-max-leaves').value, 10) || 0);
+      const autoSubmitOnMax = !!document.getElementById('pex-auto-submit')?.checked;
+      const src = examCenterState.createSource;
+
+      let questions = [];
+      if (src === 'basic') {
+        const lid = document.getElementById('pex-basic-id').value;
+        const limit = parseInt(document.getElementById('pex-q-count').value, 10) || 15;
+        const lesson = (appState.basicLessons || []).find(l => l.id === lid);
+        const pool = [...((lesson && lesson.quiz) || [])];
+        for (let i = pool.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [pool[i], pool[j]] = [pool[j], pool[i]];
+        }
+        questions = pool.slice(0, limit);
+      } else if (src === 'collocations') {
+        const cid = document.getElementById('pex-col-id').value;
+        const topic = (appState.collocationTopics || []).find(t => t.id === cid);
+        questions = ((topic && topic.quiz) || []).map(q => ({
+          type: 'mcq', q: q.q, options: q.options, answer: q.answer, explain: q.explain || ''
+        }));
+      } else {
+        const rawLines = (document.getElementById('pex-custom-qs').value || '').split('\n').map(x => x.trim()).filter(Boolean);
+        rawLines.forEach(line => {
+          const parts = line.split('|').map(x => x.trim());
+          if (parts.length < 3) return;
+          const kind = parts[0].toUpperCase();
+          if (kind === 'FILL') {
+            questions.push({ type: 'fill', q: parts[1], answer: parts[2], explain: parts[3] || '' });
+          } else {
+            const opts = parts[2].split(';').map(x => x.trim()).filter(Boolean);
+            const ansLetter = (parts[3] || 'A').toUpperCase();
+            const ansIdx = Math.max(0, Math.min(opts.length - 1, ['A', 'B', 'C', 'D'].indexOf(ansLetter)));
+            if (opts.length >= 2) questions.push({ type: 'mcq', q: parts[1], options: opts, answer: ansIdx, explain: parts[4] || '' });
+          }
+        });
+      }
+
+      if (questions.length === 0) {
+        showToast('Chưa có câu hỏi hợp lệ nào! Hãy kiểm tra lại nguồn câu hỏi.', 'warn');
+        return;
+      }
+
+      const newExam = {
+        id: 'pex-' + Date.now(),
+        title,
+        classCode: clsCode,
+        className: cls ? cls.name : clsCode,
+        teacherUid: appState.currentUser.uid,
+        teacherName: appState.currentUser.name,
+        durationMin,
+        maxLeaves,
+        autoSubmitOnMax,
+        isOpen: true,
+        createdAt: Date.now(),
+        questions
+      };
+
+      await saveProctoredDoc(EXAMS_COL, newExam.id, newExam);
+      showToast(`Đã giao bài Test "${title}" (${questions.length} câu) cho lớp ${clsCode}! 🚀`, 'success');
+      window.setExamCenterMode('monitor', newExam.id);
+    };
+
+    window.toggleProctoredExamOpen = async (examId) => {
+      const ex = (examCenterState.exams || []).find(x => x.id === examId);
+      if (!ex) return;
+      ex.isOpen = ex.isOpen === false ? true : false;
+      await saveProctoredDoc(EXAMS_COL, ex.id, ex);
+      showToast(ex.isOpen ? 'Đã mở lại bài Test.' : 'Đã đóng bài Test.', 'info');
+      renderExamOverlay();
+    };
+
+    window.deleteProctoredExam = async (examId) => {
+      await deleteProctoredDoc(EXAMS_COL, examId);
+      showToast('Đã xóa bài Test.', 'info');
+      renderExamOverlay();
+    };
+
+    window.resetStudentExamAttempt = async (subId) => {
+      await deleteProctoredDoc(SUBS_COL, subId);
+      showToast('Đã xóa lượt làm cũ — học sinh có thể làm lại bài Test này.', 'info');
+      renderExamOverlay();
+    };
+
+    // ---------- STUDENT: LIST, TAKE PROCTORED EXAM, RESULT ----------
+    function renderStudentExamListView() {
+      const u = appState.currentUser;
+      const myExams = getAssignedExamsForCurrentStudent();
+      const mySubs = new Map((examCenterState.submissions || []).filter(s => s.studentUid === u.uid).map(s => [s.examId, s]));
+
+      return `
+        <div class="space-y-6">
+          <div class="rounded-[2rem] bg-gradient-to-r from-skyPastel/65 via-lavender/55 to-blush/55 border-2 border-white shadow-soft p-5 sm:p-7 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <span class="inline-block px-3 py-1 rounded-full bg-white/85 text-lavenderDeep font-extrabold text-xs mb-2">📝 Phòng Kiểm Tra Chính Thức</span>
+              <h1 class="font-display text-2xl sm:text-3xl font-bold text-ink">Bài Test Giáo Viên Giao (${myExams.length})</h1>
+              <p class="text-xs sm:text-sm text-inkLight mt-1">Lưu ý: Trong lúc làm bài, hệ thống tự động bấm giờ và ghi nhận số lần & thời gian rời khỏi trang gửi về Giáo viên.</p>
+            </div>
+            <div class="flex gap-2 shrink-0">
+              <button onclick="refreshProctoredData()" class="px-4 py-2.5 rounded-2xl bg-white text-skyDeep font-extrabold text-xs shadow-sm"><i class="fa-solid fa-arrows-rotate mr-1"></i> Cập nhật</button>
+              <button onclick="closeProctoredExamCenter()" class="px-4 py-2.5 rounded-2xl bg-ink text-white font-extrabold text-xs">✕ Đóng</button>
+            </div>
+          </div>
+
+          ${myExams.length === 0
+            ? `<div class="bg-white rounded-3xl border-2 border-creamSoft p-10 text-center space-y-2">
+                 <div class="text-4xl">🎒</div>
+                 <div class="font-display font-bold text-lg text-ink">Hiện chưa có bài Test nào được giao cho lớp bạn</div>
+                 <p class="text-xs text-inkLight">Hãy đảm bảo bạn đã được Giáo viên duyệt vào lớp tại mục <strong>🏫 Lớp học</strong> nhé!</p>
+               </div>`
+            : `<div class="grid grid-cols-1 md:grid-cols-2 gap-4">${myExams.map(ex => {
+                const sub = mySubs.get(ex.id);
+                const done = sub && sub.status === 'submitted';
+                return `
+                  <div class="bg-white rounded-3xl border-2 ${done ? 'border-mint/70' : 'border-lavender/70'} shadow-card p-5 flex flex-col justify-between gap-4">
+                    <div class="space-y-2">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="px-2.5 py-0.5 rounded-lg bg-lavender/45 text-lavenderDeep font-mono text-xs font-extrabold">${escapeHtml(ex.classCode)}</span>
+                        <span class="text-xs font-bold text-inkLight">⏱️ ${ex.durationMin} phút • ${(ex.questions || []).length} câu</span>
+                      </div>
+                      <h3 class="font-display font-bold text-lg text-ink">${escapeHtml(ex.title)}</h3>
+                      <div class="text-xs text-inkLight">GV: <strong>${escapeHtml(ex.teacherName || 'Giáo viên')}</strong> • Giám sát rời trang: <strong>Bật</strong></div>
+                      ${done ? `
+                        <div class="p-3 rounded-2xl bg-mint/25 border border-mintDeep/40 text-xs font-bold text-ink flex items-center justify-between">
+                          <span>✅ Điểm của bạn: <strong class="text-mintDeep">${sub.score}/${sub.total}</strong></span>
+                          <span class="text-[11px] text-inkLight">Rời trang: ${sub.leaveCount || 0} lần (${formatDurationSec(sub.totalAwaySec || 0)})</span>
+                        </div>
+                      ` : ''}
+                    </div>
+                    ${done
+                      ? `<button onclick="viewMyProctoredResult('${escapeJsInAttr(ex.id)}')" class="w-full py-2.5 rounded-2xl bg-mint/65 text-mintDeep font-extrabold text-xs">Xem lại đáp án & kết quả</button>`
+                      : `<button data-sparkle="1" onclick="startStudentProctoredExam('${escapeJsInAttr(ex.id)}')" class="w-full py-3 rounded-2xl bg-gradient-to-r from-blushDeep to-lavenderDeep text-white font-bold text-xs sm:text-sm shadow-sm">🚀 Bắt đầu làm bài Test</button>`
+                    }
+                  </div>
+                `;
+              }).join('')}</div>`
+          }
+        </div>
+      `;
+    }
+
+    window.startStudentProctoredExam = async (examId) => {
+      const ex = (examCenterState.exams || []).find(x => x.id === examId);
+      if (!ex) return;
+      examCenterState.session = {
+        active: true,
+        exam: ex,
+        startedAt: Date.now(),
+        durationSec: (ex.durationMin || 15) * 60,
+        answers: {},
+        leaveCount: 0,
+        totalAwaySec: 0,
+        maxSingleAwaySec: 0,
+        copyAttempts: 0,
+        awayStartTs: null,
+        awayReason: '',
+        awayLogs: [],
+        tickTimer: null,
+        blurDelayTimer: null,
+        handlers: null
+      };
+      examCenterState.mode = 'take';
+      examCenterState.selectedExamId = examId;
+      renderExamOverlay();
+      attachExamAntiCheat();
+      await persistLiveExamSession(false);
+      showToast('🛡️ Bắt đầu tính giờ & giám sát tập trung — Không rời khỏi trang khi đang làm bài nhé!', 'info');
+    };
+
+    window.pickProctoredOption = (idx, optIdx) => {
+      if (!examCenterState.session || !examCenterState.session.active) return;
+      examCenterState.session.answers[idx] = optIdx;
+      renderExamOverlay();
+    };
+
+    window.typeProctoredFill = (idx, val) => {
+      if (!examCenterState.session || !examCenterState.session.active) return;
+      examCenterState.session.answers[idx] = val;
+    };
+
+    function renderStudentTakeExamView() {
+      const sess = examCenterState.session;
+      const ex = sess.exam;
+      const qs = ex.questions || [];
+      const elapsed = Math.floor((Date.now() - sess.startedAt) / 1000);
+      const remain = Math.max(0, sess.durationSec - elapsed);
+      const answered = qs.filter((_, i) => sess.answers[i] !== undefined && String(sess.answers[i]).trim() !== '').length;
+
+      return `
+        <div class="max-w-4xl mx-auto space-y-5 select-none">
+          <div class="sticky top-2 z-20 bg-white/95 backdrop-blur rounded-3xl border-2 border-lavenderDeep/60 shadow-soft p-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div class="text-[11px] font-extrabold text-blushDeep flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-blushDeep animate-ping"></span> ĐANG GIÁM SÁT RỜI TRANG
+              </div>
+              <div class="font-display font-bold text-base sm:text-lg text-ink">${escapeHtml(ex.title)}</div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2.5 text-xs font-extrabold">
+              <div class="px-3 py-1.5 rounded-xl bg-creamSoft text-ink">Đã làm: ${answered}/${qs.length}</div>
+              <div class="px-3 py-1.5 rounded-xl ${sess.leaveCount > 0 ? 'bg-blush/60 text-blushDeep' : 'bg-mint/55 text-mintDeep'}">
+                Rời trang: <span id="cg-exam-leave-count">${sess.leaveCount}</span> lần (<span id="cg-exam-away-sec">${formatDurationSec(sess.totalAwaySec)}</span>)
+              </div>
+              <div class="px-3.5 py-1.5 rounded-xl bg-lavender/40 text-lavenderDeep font-mono text-sm">
+                ⏱️ <span id="cg-exam-countdown">${formatCountdown(remain)}</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="cg-exam-cheat-alert" class="${sess.leaveCount > 0 ? '' : 'hidden'} p-3.5 rounded-2xl bg-blush/25 border-2 border-blushDeep text-xs text-blushDeep font-bold">
+            ⚠️ Hệ thống đã ghi nhận <strong>${sess.leaveCount} lần rời trang</strong> (Tổng: <strong>${formatDurationSec(sess.totalAwaySec)}</strong>). Vui lòng giữ nguyên màn hình làm bài!
+          </div>
+
+          <div class="space-y-4">
+            ${qs.map((q, idx) => {
+              const ua = sess.answers[idx];
+              return `
+                <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 space-y-3">
+                  <div class="flex items-center justify-between">
+                    <span class="px-2.5 py-0.5 rounded-lg bg-lavender/35 text-lavenderDeep text-[10px] font-extrabold">${q.type === 'fill' ? 'Điền từ' : 'Trắc nghiệm'}</span>
+                    <span class="text-xs font-extrabold text-inkLight">Câu ${idx + 1}/${qs.length}</span>
+                  </div>
+                  <div class="font-bold text-sm sm:text-base text-ink leading-relaxed">${escapeHtml(q.q)}</div>
+                  ${q.type === 'fill' ? `
+                    <input type="text" value="${escapeHtml(ua || '')}" oninput="typeProctoredFill(${idx}, this.value)" placeholder="Nhập đáp án của bạn..." class="w-full px-4 py-2.5 rounded-2xl border-2 border-lavender/55 focus:border-lavenderDeep focus:outline-none text-sm font-bold bg-cream/40" />
+                  ` : `
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      ${(q.options || []).map((opt, oi) => `
+                        <button onclick="pickProctoredOption(${idx}, ${oi})" class="px-4 py-3 rounded-2xl border-2 text-left text-xs sm:text-sm font-semibold ${ua === oi ? 'bg-lavender/40 border-lavenderDeep text-lavenderDeep font-extrabold' : 'bg-cream/40 border-creamSoft text-ink hover:border-lavender'}">
+                          ${escapeHtml(opt)}
+                        </button>
+                      `).join('')}
+                    </div>
+                  `}
+                </div>
+              `;
+            }).join('')}
+          </div>
+
+          <div class="flex justify-end pb-8">
+            <button data-sparkle="1" onclick="submitActiveProctoredExam(false)" class="px-7 py-3.5 rounded-2xl bg-gradient-to-r from-mintDeep to-skyDeep text-white font-bold text-sm shadow-card">
+              ✅ Nộp bài Test & Xem điểm
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    window.submitActiveProctoredExam = async (auto = false) => {
+      const sess = examCenterState.session;
+      if (!sess || !sess.active) return;
+      if (!auto) {
+        const unanswered = (sess.exam.questions || []).filter((_, i) => sess.answers[i] === undefined || String(sess.answers[i]).trim() === '').length;
+        if (unanswered > 0 && !confirm(`Bạn còn ${unanswered} câu chưa trả lời. Bạn vẫn muốn nộp bài chứ?`)) return;
+      }
+      sess.active = false;
+      detachExamAntiCheat();
+      const subDoc = await persistLiveExamSession(true);
+      examCenterState.session = null;
+      examCenterState.mode = 'result';
+      examCenterState.selectedExamId = subDoc.examId;
+      if (subDoc.score >= Math.ceil(subDoc.total * 0.8)) triggerConfetti();
+      else playSound('correct');
+      showToast(`Đã nộp bài thành công! Điểm: ${subDoc.score}/${subDoc.total} 🎉`, 'success');
+      renderExamOverlay();
+    };
+
+    window.viewMyProctoredResult = (examId) => {
+      examCenterState.selectedExamId = examId;
+      examCenterState.mode = 'result';
+      renderExamOverlay();
+    };
+
+    function renderStudentExamResultView() {
+      const u = appState.currentUser;
+      const ex = (examCenterState.exams || []).find(x => x.id === examCenterState.selectedExamId);
+      const sub = (examCenterState.submissions || []).find(s => s.examId === examCenterState.selectedExamId && s.studentUid === u.uid);
+      if (!ex || !sub) return renderStudentExamListView();
+      const qs = ex.questions || [];
+      return `
+        <div class="max-w-4xl mx-auto space-y-5">
+          <div class="bg-white rounded-3xl border-2 border-mint/70 shadow-card p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <span class="px-2.5 py-0.5 rounded-full bg-mint/60 text-mintDeep text-xs font-extrabold">✅ Đã hoàn thành bài Test</span>
+              <h2 class="font-display text-2xl font-bold text-ink mt-1">${escapeHtml(ex.title)}</h2>
+              <div class="text-sm font-bold text-ink mt-1">
+                Điểm số: <span class="text-mintDeep text-lg font-extrabold">${sub.score}/${sub.total}</span> (${Math.round((sub.score / Math.max(1, sub.total)) * 100)}%) •
+                Rời trang: <span class="${(sub.leaveCount || 0) > 0 ? 'text-blushDeep' : 'text-mintDeep'} font-extrabold">${sub.leaveCount || 0} lần (${formatDurationSec(sub.totalAwaySec || 0)})</span>
+              </div>
+            </div>
+            <button onclick="setExamCenterMode('list')" class="px-5 py-2.5 rounded-2xl bg-lavenderDeep text-white font-bold text-xs shrink-0">← Về danh sách Test</button>
+          </div>
+
+          <div class="space-y-3">
+            ${qs.map((q, i) => {
+              const ua = (sub.answers || {})[i];
+              let ok = false;
+              let userTxt = 'Chưa trả lời';
+              let rightTxt = '';
+              if (q.type === 'fill') {
+                userTxt = ua || 'Chưa trả lời';
+                rightTxt = q.answer;
+                const norm = String(ua || '').trim().toLowerCase().replace(/\s+/g, ' ');
+                const acc = Array.isArray(q.accept) ? q.accept : [q.answer];
+                ok = !!norm && acc.some(a => String(a || '').trim().toLowerCase().replace(/\s+/g, ' ') === norm);
+              } else {
+                ok = ua === q.answer;
+                userTxt = ua !== undefined && q.options ? q.options[ua] : 'Chưa trả lời';
+                rightTxt = q.options ? q.options[q.answer] : '';
+              }
+              return `
+                <div class="p-4 rounded-2xl border-2 ${ok ? 'bg-mint/15 border-mintDeep/50' : 'bg-blush/15 border-blushDeep/50'} space-y-1.5 text-xs sm:text-sm">
+                  <div class="font-bold text-ink">Câu ${i + 1}: ${escapeHtml(q.q)}</div>
+                  <div>Bạn chọn: <strong class="${ok ? 'text-mintDeep' : 'text-blushDeep'}">${escapeHtml(userTxt)}</strong> ${!ok ? `• Đáp án đúng: <strong class="text-mintDeep">${escapeHtml(rightTxt)}</strong>` : '✅'}</div>
+                  ${q.explain ? `<div class="text-xs text-inkLight">💡 ${escapeHtml(q.explain)}</div>` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    // ---------- AUTO-INJECT ENTRY BUTTONS INTO TEACHER & STUDENT UI ----------
+    let _examUiLock = false;
+    function syncExamEntryButtons() {
+      if (_examUiLock || !appState.currentUser) return;
+      _examUiLock = true;
+      try {
+        const main = document.getElementById('main-content');
+        if (!main) return;
+
+        if (appState.activeTab === 'teacher' && !main.querySelector('[data-open-exam-center="1"]')) {
+          const chatBtn = main.querySelector('[onclick*="navigateTo(\'classes\')"]');
+          if (chatBtn && chatBtn.parentElement) {
+            const btn = document.createElement('button');
+            btn.setAttribute('data-open-exam-center', '1');
+            btn.setAttribute('onclick', "openProctoredExamCenter('list')");
+            btn.className = 'px-4 py-2.5 rounded-2xl bg-gradient-to-r from-blushDeep to-lavenderDeep text-white font-extrabold text-xs shadow-sm hover:opacity-95';
+            btn.innerHTML = `🛡️ Giao & Giám sát Test (${(examCenterState.exams || []).length})`;
+            chatBtn.parentElement.insertBefore(btn, chatBtn);
+          }
+        }
+
+        if ((appState.activeTab === 'dashboard' || appState.activeTab === 'classes') && !isExamTeacher() && !main.querySelector('[data-student-exam-banner="1"]')) {
+          const myExams = getAssignedExamsForCurrentStudent();
+          const u = appState.currentUser;
+          const pendingCnt = myExams.filter(ex => {
+            const sub = (examCenterState.submissions || []).find(s => s.examId === ex.id && s.studentUid === u.uid && s.status === 'submitted');
+            return !sub;
+          }).length;
+          const card = document.createElement('div');
+          card.setAttribute('data-student-exam-banner', '1');
+          card.className = 'mt-5 rounded-3xl bg-gradient-to-r from-blush/45 via-lavender/45 to-butter/45 border-2 border-white shadow-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3';
+          card.innerHTML = `
+            <div class="flex items-center gap-3.5">
+              <div class="w-12 h-12 rounded-2xl bg-white/90 shadow-sm flex items-center justify-center text-2xl shrink-0">📝</div>
+              <div>
+                <div class="font-display font-bold text-base sm:text-lg text-ink flex items-center gap-2">
+                  <span>Bài Kiểm Tra Giáo Viên Giao</span>
+                  ${pendingCnt > 0 ? `<span class="px-2 py-0.5 rounded-full bg-blushDeep text-white text-[10px] font-extrabold animate-pulse">${pendingCnt} bài chưa làm</span>` : ''}
+                </div>
+                <div class="text-xs text-inkLight mt-0.5">
+                  ${myExams.length > 0
+                    ? `Lớp của bạn hiện có <strong>${myExams.length} bài Test</strong> có tính giờ & giám sát tập trung.`
+                    : 'Bấm để kiểm tra các bài Test mới nhất được Giáo viên giao cho lớp.'}
+                </div>
+              </div>
+            </div>
+            <button data-sparkle="1" onclick="openProctoredExamCenter('list')" class="px-5 py-2.5 rounded-2xl bg-blushDeep text-white font-bold text-xs sm:text-sm shadow-sm shrink-0 self-start sm:self-auto">
+              📝 Mở phòng Test →
+            </button>
+          `;
+          main.appendChild(card);
+        }
+      } finally {
+        _examUiLock = false;
+      }
+    }
+
+    (function initProctoredExamModule() {
+      if (window.__proctoredExamBooted) return;
+      window.__proctoredExamBooted = true;
+      const boot = () => {
+        loadExamLocalCache();
+        setTimeout(() => fetchProctoredCloudData(true), 1200);
+        const shell = document.getElementById('app-shell');
+        if (shell) {
+          const obs = new MutationObserver(() => syncExamEntryButtons());
+          obs.observe(shell, { childList: true, subtree: true });
+          syncExamEntryButtons();
+        }
+      };
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+      else boot();
+    })();
   </script>
 </body>
 </html>
