@@ -7451,6 +7451,671 @@
       loadExternalExamsJson();
       firebaseInitPromise = initFirebase();
     };
+   // =========================================================================
+    // 16. MESSENGER-STYLE DRAGGABLE CHAT BUBBLE (DIRECT ADMIN CHAT + BUG FEEDBACK)
+    // =========================================================================
+    const SUPPORT_COL = 'support_chats';
+    const SUPPORT_LOCAL_KEY = 'cri_support_chats_v1';
+    const BUBBLE_POS_KEY = 'cri_chat_bubble_pos_v1';
+
+    const supportState = {
+      open: false,
+      subTab: 'chat',
+      bugCategory: 'Lỗi hệ thống',
+      threads: {},
+      activeThreadUid: null,
+      adminFilter: 'all',
+      pollTimer: null
+    };
+
+    function getSupportActor() {
+      if (appState.currentUser) {
+        return {
+          uid: appState.currentUser.uid,
+          name: appState.currentUser.name || 'Người dùng',
+          email: appState.currentUser.email || '',
+          role: appState.currentUser.isSuperAdmin ? 'admin' : (appState.currentUser.role || 'student'),
+          isAdmin: !!appState.currentUser.isSuperAdmin
+        };
+      }
+      let guestId = localStorage.getItem('cri_guest_chat_uid');
+      if (!guestId) {
+        guestId = 'guest-' + Math.random().toString(36).slice(2, 8);
+        localStorage.setItem('cri_guest_chat_uid', guestId);
+      }
+      return { uid: guestId, name: 'Khách (Chưa đăng nhập)', email: '', role: 'guest', isAdmin: false };
+    }
+
+    function saveSupportLocalCache() {
+      try { localStorage.setItem(SUPPORT_LOCAL_KEY, JSON.stringify(supportState.threads)); } catch (_) {}
+    }
+
+    function loadSupportLocalCache() {
+      try {
+        const raw = localStorage.getItem(SUPPORT_LOCAL_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') supportState.threads = Object.assign({}, supportState.threads, parsed);
+        }
+      } catch (_) {}
+    }
+
+    async function saveSupportThread(thread) {
+      if (!thread || !thread.uid) return;
+      supportState.threads[thread.uid] = thread;
+      saveSupportLocalCache();
+      if (!firebaseReady || !db) return;
+      try {
+        await ensureFirestoreAuth();
+        await setDoc(doc(db, 'artifacts', appId, 'public', 'data', SUPPORT_COL, String(thread.uid)), thread);
+      } catch (err) {
+        console.warn('saveSupportThread warning:', err.message);
+      }
+    }
+
+    let _lastSupportSig = '';
+    async function fetchSupportThreads(silent = true) {
+      loadSupportLocalCache();
+      const actor = getSupportActor();
+      if (firebaseReady && db) {
+        try {
+          await ensureFirestoreAuth();
+          if (actor.isAdmin) {
+            const snap = await getDocs(collection(db, 'artifacts', appId, 'public', 'data', SUPPORT_COL));
+            snap.forEach(s => {
+              const d = s.data();
+              if (d && d.uid) supportState.threads[d.uid] = d;
+            });
+          } else {
+            const snap = await getDoc(doc(db, 'artifacts', appId, 'public', 'data', SUPPORT_COL, String(actor.uid)));
+            if (snap.exists()) {
+              const d = snap.data();
+              if (d && d.uid) supportState.threads[d.uid] = d;
+            }
+          }
+          saveSupportLocalCache();
+        } catch (err) {
+          console.warn('fetchSupportThreads warning:', err.message);
+        }
+      }
+      updateSupportBadge();
+      const sig = JSON.stringify(Object.values(supportState.threads).map(t => [t.uid, t.updatedAt, t.unreadAdmin, t.unreadUser, t.bugResolved, (t.messages || []).length]));
+      if (supportState.open && (!silent || sig !== _lastSupportSig)) {
+        _lastSupportSig = sig;
+        if (actor.isAdmin || supportState.subTab !== 'feedback') renderSupportChatBody(!silent);
+      } else {
+        _lastSupportSig = sig;
+      }
+    }
+    window.fetchSupportThreads = fetchSupportThreads;
+
+    function getSupportUnreadCount() {
+      const actor = getSupportActor();
+      if (actor.isAdmin) {
+        return Object.values(supportState.threads).reduce((sum, t) => sum + (Number(t.unreadAdmin) || 0), 0);
+      }
+      const myThread = supportState.threads[actor.uid];
+      return myThread ? (Number(myThread.unreadUser) || 0) : 0;
+    }
+
+    function updateSupportBadge() {
+      const badge = document.getElementById('cg-bubble-badge');
+      if (!badge) return;
+      const cnt = getSupportUnreadCount();
+      if (cnt > 0) {
+        badge.textContent = cnt > 99 ? '99+' : String(cnt);
+        badge.classList.remove('hidden');
+      } else {
+        badge.classList.add('hidden');
+      }
+    }
+
+    function formatSupportTime(ts) {
+      const d = ts ? new Date(ts) : new Date();
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')} ${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+    }
+
+    function ensureSupportDom() {
+      if (document.getElementById('cg-chat-bubble')) return;
+
+      const style = document.createElement('style');
+      style.textContent = `
+        #cg-chat-bubble {
+          position: fixed;
+          z-index: 9800;
+          width: 58px;
+          height: 58px;
+          border-radius: 9999px;
+          touch-action: none;
+          user-select: none;
+          cursor: grab;
+          box-shadow: 0 10px 28px -6px rgba(124, 58, 237, 0.45);
+          transition: left 0.28s cubic-bezier(0.22, 1, 0.36, 1), top 0.28s cubic-bezier(0.22, 1, 0.36, 1), transform 0.16s ease;
+        }
+        #cg-chat-bubble.is-dragging {
+          cursor: grabbing;
+          transition: none !important;
+          transform: scale(1.08);
+        }
+        #cg-chat-panel {
+          position: fixed;
+          z-index: 9810;
+          width: 365px;
+          max-width: calc(100vw - 24px);
+          height: 520px;
+          max-height: calc(100vh - 96px);
+          transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+        }
+        #cg-chat-panel.panel-hidden {
+          opacity: 0;
+          pointer-events: none;
+          transform: translateY(14px) scale(0.95);
+        }
+      `;
+      document.head.appendChild(style);
+
+      const bubble = document.createElement('div');
+      bubble.id = 'cg-chat-bubble';
+      bubble.title = 'Chat trực tiếp Admin & Báo lỗi (Kéo để di chuyển)';
+      bubble.className = 'bg-gradient-to-br from-blushDeep via-lavenderDeep to-skyDeep text-white flex items-center justify-center border-[3px] border-white';
+      bubble.innerHTML = `
+        <i id="cg-bubble-icon" class="fa-solid fa-headset text-xl pointer-events-none"></i>
+        <span id="cg-bubble-badge" class="hidden absolute -top-1 -right-1 min-w-[22px] h-[22px] px-1.5 rounded-full bg-blushDeep border-2 border-white text-white text-[10px] font-extrabold flex items-center justify-center shadow-sm pointer-events-none">0</span>
+      `;
+      document.body.appendChild(bubble);
+
+      const panel = document.createElement('div');
+      panel.id = 'cg-chat-panel';
+      panel.className = 'panel-hidden bg-white rounded-3xl border-2 border-lavender/70 shadow-soft flex flex-col overflow-hidden';
+      document.body.appendChild(panel);
+
+      const margin = 16;
+      const bw = 58;
+      let initLeft = window.innerWidth - bw - margin;
+      let initTop = window.innerHeight - bw - 88;
+      try {
+        const saved = JSON.parse(localStorage.getItem(BUBBLE_POS_KEY) || 'null');
+        if (saved && typeof saved.left === 'number' && typeof saved.top === 'number') {
+          initLeft = Math.max(margin, Math.min(window.innerWidth - bw - margin, saved.left));
+          initTop = Math.max(64, Math.min(window.innerHeight - bw - margin, saved.top));
+        }
+      } catch (_) {}
+      bubble.style.left = initLeft + 'px';
+      bubble.style.top = initTop + 'px';
+
+      let dragging = false;
+      let moved = false;
+      let startX = 0, startY = 0, origLeft = 0, origTop = 0;
+
+      bubble.addEventListener('pointerdown', (e) => {
+        if (e.button !== undefined && e.button !== 0) return;
+        dragging = true;
+        moved = false;
+        startX = e.clientX;
+        startY = e.clientY;
+        const rect = bubble.getBoundingClientRect();
+        origLeft = rect.left;
+        origTop = rect.top;
+        bubble.classList.add('is-dragging');
+        try { bubble.setPointerCapture(e.pointerId); } catch (_) {}
+      });
+
+      bubble.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const dx = e.clientX - startX;
+        const dy = e.clientY - startY;
+        if (Math.abs(dx) > 6 || Math.abs(dy) > 6) moved = true;
+        if (!moved) return;
+        const newLeft = Math.max(8, Math.min(window.innerWidth - bw - 8, origLeft + dx));
+        const newTop = Math.max(56, Math.min(window.innerHeight - bw - 8, origTop + dy));
+        bubble.style.left = newLeft + 'px';
+        bubble.style.top = newTop + 'px';
+        if (supportState.open) positionSupportPanel();
+      });
+
+      const endDrag = (e) => {
+        if (!dragging) return;
+        dragging = false;
+        bubble.classList.remove('is-dragging');
+        try { bubble.releasePointerCapture(e.pointerId); } catch (_) {}
+
+        if (moved) {
+          const rect = bubble.getBoundingClientRect();
+          const snapLeft = (rect.left + bw / 2) < (window.innerWidth / 2)
+            ? margin
+            : (window.innerWidth - bw - margin);
+          const clampTop = Math.max(64, Math.min(window.innerHeight - bw - margin, rect.top));
+          bubble.style.left = snapLeft + 'px';
+          bubble.style.top = clampTop + 'px';
+          try { localStorage.setItem(BUBBLE_POS_KEY, JSON.stringify({ left: snapLeft, top: clampTop })); } catch (_) {}
+          if (supportState.open) setTimeout(positionSupportPanel, 120);
+        } else {
+          toggleSupportChatPanel();
+        }
+      };
+
+      bubble.addEventListener('pointerup', endDrag);
+      bubble.addEventListener('pointercancel', endDrag);
+
+      window.addEventListener('resize', () => {
+        const rect = bubble.getBoundingClientRect();
+        const snapLeft = (rect.left + bw / 2) < (window.innerWidth / 2)
+          ? margin
+          : Math.max(margin, window.innerWidth - bw - margin);
+        const clampTop = Math.max(64, Math.min(window.innerHeight - bw - margin, rect.top));
+        bubble.style.left = snapLeft + 'px';
+        bubble.style.top = clampTop + 'px';
+        if (supportState.open) positionSupportPanel();
+      });
+    }
+
+    function positionSupportPanel() {
+      const bubble = document.getElementById('cg-chat-bubble');
+      const panel = document.getElementById('cg-chat-panel');
+      if (!bubble || !panel) return;
+      const bw = 58;
+      const margin = 12;
+      const pw = Math.min(365, window.innerWidth - 24);
+      const ph = Math.min(520, window.innerHeight - 96);
+      const bRect = bubble.getBoundingClientRect();
+
+      let left = (bRect.left + bw / 2) > (window.innerWidth / 2)
+        ? (bRect.right - pw)
+        : bRect.left;
+      left = Math.max(margin, Math.min(window.innerWidth - pw - margin, left));
+
+      let top = bRect.top - ph - 10;
+      if (top < 60) top = bRect.bottom + 10;
+      if (top + ph > window.innerHeight - margin) {
+        top = Math.max(60, window.innerHeight - ph - margin);
+      }
+      panel.style.left = left + 'px';
+      panel.style.top = top + 'px';
+    }
+
+    window.toggleSupportChatPanel = async () => {
+      ensureSupportDom();
+      supportState.open = !supportState.open;
+      const panel = document.getElementById('cg-chat-panel');
+      const icon = document.getElementById('cg-bubble-icon');
+      if (!panel) return;
+
+      if (supportState.open) {
+        const actor = getSupportActor();
+        if (actor.isAdmin && !supportState.activeThreadUid) supportState.subTab = 'inbox';
+        positionSupportPanel();
+        panel.classList.remove('panel-hidden');
+        if (icon) icon.className = 'fa-solid fa-xmark text-xl pointer-events-none';
+        renderSupportChatBody(true);
+        await fetchSupportThreads(true);
+        if (!actor.isAdmin) await markThreadRead(actor.uid, false);
+        startSupportPolling();
+      } else {
+        panel.classList.add('panel-hidden');
+        if (icon) icon.className = 'fa-solid fa-headset text-xl pointer-events-none';
+      }
+    };
+
+    function startSupportPolling() {
+      if (supportState.pollTimer) clearInterval(supportState.pollTimer);
+      supportState.pollTimer = setInterval(() => {
+        fetchSupportThreads(true);
+      }, supportState.open ? 4500 : 15000);
+    }
+
+    async function markThreadRead(threadUid, byAdmin) {
+      const t = supportState.threads[threadUid];
+      if (!t) return;
+      if (byAdmin && t.unreadAdmin > 0) {
+        t.unreadAdmin = 0;
+        await saveSupportThread(t);
+        updateSupportBadge();
+      } else if (!byAdmin && t.unreadUser > 0) {
+        t.unreadUser = 0;
+        await saveSupportThread(t);
+        updateSupportBadge();
+      }
+    }
+
+    function renderSupportMessagesHtml(thread, viewerIsAdmin) {
+      const msgs = (thread && thread.messages) || [];
+      if (msgs.length === 0) {
+        return `
+          <div class="h-full flex flex-col items-center justify-center text-center py-8 px-4 space-y-2">
+            <div class="w-12 h-12 rounded-2xl bg-lavender/35 text-lavenderDeep flex items-center justify-center text-2xl">🌸</div>
+            <div class="font-display font-bold text-sm text-ink">Xin chào! Admin Cri & Ge luôn sẵn sàng hỗ trợ</div>
+            <p class="text-xs text-inkLight leading-relaxed">Nhắn tin trực tiếp tại đây hoặc chuyển sang tab <strong>🐞 Báo lỗi</strong> để gửi góp ý / báo sự cố nhanh nhé!</p>
+          </div>
+        `;
+      }
+      return msgs.map(m => {
+        const isMe = viewerIsAdmin ? (m.sender === 'admin') : (m.sender !== 'admin');
+        const isBug = m.type === 'bug';
+        return `
+          <div class="flex ${isMe ? 'justify-end' : 'justify-start'}">
+            <div class="max-w-[85%] space-y-0.5 ${isMe ? 'items-end flex flex-col' : ''}">
+              <div class="text-[10px] font-bold text-inkLight px-1 flex items-center gap-1">
+                <span class="${m.sender === 'admin' ? 'text-lavenderDeep font-extrabold' : 'text-ink'}">${m.sender === 'admin' ? '👑 Admin Cri & Ge' : escapeHtml(m.senderName || 'Bạn')}</span>
+                <span>• ${escapeHtml(m.time || '')}</span>
+              </div>
+              ${isBug ? `
+                <div class="p-3 rounded-2xl border-2 border-blushDeep/55 bg-blush/20 text-ink text-xs space-y-1.5 shadow-sm">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="px-2 py-0.5 rounded-lg bg-blushDeep text-white text-[10px] font-extrabold">🐞 FEEDBACK LỖI</span>
+                    <span class="px-2 py-0.5 rounded-lg bg-white text-blushDeep text-[10px] font-extrabold">${escapeHtml(m.category || 'Lỗi hệ thống')}</span>
+                  </div>
+                  <div class="whitespace-pre-wrap break-words font-semibold leading-relaxed">${escapeHtml(m.text)}</div>
+                  ${m.page ? `<div class="text-[10px] text-inkLight pt-1 border-t border-blush/50">📍 Mục: <strong>${escapeHtml(m.page)}</strong></div>` : ''}
+                </div>
+              ` : `
+                <div class="px-3.5 py-2 rounded-2xl text-xs leading-relaxed whitespace-pre-wrap break-words ${isMe ? 'bg-lavenderDeep text-white rounded-br-md shadow-sm' : 'bg-cream border border-creamSoft text-ink rounded-bl-md'}">
+                  ${escapeHtml(m.text)}
+                </div>
+              `}
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderSupportChatBody(forceScroll = false) {
+      const panel = document.getElementById('cg-chat-panel');
+      if (!panel) return;
+      const actor = getSupportActor();
+
+      const existingInput = document.getElementById('cg-support-msg-input');
+      const existingDraft = existingInput ? existingInput.value : '';
+      const wasFocused = existingInput && document.activeElement === existingInput;
+      const existingBug = document.getElementById('cg-bug-desc-input');
+      const existingBugDraft = existingBug ? existingBug.value : '';
+      const bugWasFocused = existingBug && document.activeElement === existingBug;
+
+      if (actor.isAdmin) {
+        const activeThread = supportState.activeThreadUid ? supportState.threads[supportState.activeThreadUid] : null;
+        if (activeThread) {
+          panel.innerHTML = `
+            <div class="px-4 py-3 bg-gradient-to-r from-lavenderDeep to-blushDeep text-white flex items-center justify-between gap-2 shrink-0">
+              <div class="flex items-center gap-2 min-w-0">
+                <button onclick="backToAdminSupportInbox()" class="w-8 h-8 rounded-xl bg-white/20 hover:bg-white/30 flex items-center justify-center shrink-0"><i class="fa-solid fa-arrow-left text-xs"></i></button>
+                <div class="min-w-0">
+                  <div class="font-display font-bold text-sm truncate">${escapeHtml(activeThread.name || 'Người dùng')}</div>
+                  <div class="text-[10px] text-white/85 truncate">${escapeHtml(activeThread.email || activeThread.role || '')}</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                ${activeThread.hasBug ? `
+                  <button onclick="toggleSupportBugResolved('${escapeJsInAttr(activeThread.uid)}')" class="px-2 py-1 rounded-lg ${activeThread.bugResolved ? 'bg-mint text-mintDeep' : 'bg-butter text-butterDeep'} text-[10px] font-extrabold">
+                    ${activeThread.bugResolved ? '✅ Đã sửa' : '🐞 Đánh dấu xong'}
+                  </button>
+                ` : ''}
+                <button onclick="toggleSupportChatPanel()" class="w-7 h-7 rounded-lg bg-white/20 hover:bg-white/30 flex items-center justify-center"><i class="fa-solid fa-xmark text-xs"></i></button>
+              </div>
+            </div>
+            <div id="cg-support-scroll" class="flex-1 overflow-y-auto p-3.5 space-y-3 bg-cream/35">
+              ${renderSupportMessagesHtml(activeThread, true)}
+            </div>
+            <form onsubmit="handleSendSupportMessage(event, '${escapeJsInAttr(activeThread.uid)}')" class="p-2.5 bg-white border-t-2 border-creamSoft flex items-center gap-1.5 shrink-0">
+              <input id="cg-support-msg-input" type="text" required autocomplete="off" placeholder="Trả lời học viên/giáo viên..." class="flex-1 px-3 py-2 rounded-xl border-2 border-lavender/55 focus:border-lavenderDeep focus:outline-none text-xs font-semibold bg-cream/55" />
+              <button type="submit" class="px-3.5 py-2 rounded-xl bg-lavenderDeep text-white font-bold text-xs shrink-0"><i class="fa-solid fa-paper-plane"></i></button>
+            </form>
+          `;
+        } else {
+          const list = Object.values(supportState.threads)
+            .filter(t => (t.messages || []).length > 0)
+            .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+          const filtered = list.filter(t => {
+            if (supportState.adminFilter === 'unread') return (t.unreadAdmin || 0) > 0;
+            if (supportState.adminFilter === 'bug') return !!t.hasBug && !t.bugResolved;
+            return true;
+          });
+          panel.innerHTML = `
+            <div class="px-4 py-3.5 bg-gradient-to-r from-lavenderDeep to-blushDeep text-white flex items-center justify-between gap-2 shrink-0">
+              <div>
+                <div class="font-display font-bold text-sm">👑 Hộp thư Hỗ trợ & Báo lỗi</div>
+                <div class="text-[10px] text-white/85">${list.length} hội thoại • Bấm vào để trả lời trực tiếp</div>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <button onclick="fetchSupportThreads(false)" class="w-7 h-7 rounded-lg bg-white/20 hover:bg-white/30 flex items-center justify-center" title="Làm mới"><i class="fa-solid fa-arrows-rotate text-xs"></i></button>
+                <button onclick="toggleSupportChatPanel()" class="w-7 h-7 rounded-lg bg-white/20 hover:bg-white/30 flex items-center justify-center"><i class="fa-solid fa-xmark text-xs"></i></button>
+              </div>
+            </div>
+            <div class="px-3 py-2 bg-cream/70 border-b border-creamSoft flex items-center gap-1.5 shrink-0">
+              ${[
+                { id: 'all', label: `Tất cả (${list.length})` },
+                { id: 'unread', label: `Chưa đọc (${list.filter(x => x.unreadAdmin > 0).length})` },
+                { id: 'bug', label: `🐞 Lỗi mở (${list.filter(x => x.hasBug && !x.bugResolved).length})` }
+              ].map(f => `
+                <button onclick="setSupportAdminFilter('${f.id}')" class="px-2.5 py-1 rounded-xl text-[11px] font-extrabold ${supportState.adminFilter === f.id ? 'bg-lavenderDeep text-white' : 'bg-white text-inkLight border border-creamSoft'}">${f.label}</button>
+              `).join('')}
+            </div>
+            <div class="flex-1 overflow-y-auto p-3 space-y-2 bg-cream/25">
+              ${filtered.length === 0
+                ? '<div class="py-12 text-center text-xs font-bold text-inkLight">Chưa có tin nhắn hay báo lỗi nào trong mục này.</div>'
+                : filtered.map(t => {
+                    const last = (t.messages || [])[t.messages.length - 1] || {};
+                    return `
+                      <button onclick="openAdminSupportThread('${escapeJsInAttr(t.uid)}')" class="w-full text-left p-3 rounded-2xl bg-white border-2 ${t.unreadAdmin > 0 ? 'border-blushDeep/65 shadow-sm' : 'border-creamSoft'} hover:border-lavenderDeep flex items-start justify-between gap-2">
+                        <div class="min-w-0 flex-1">
+                          <div class="flex items-center gap-1.5">
+                            <span class="font-bold text-xs text-ink truncate">${escapeHtml(t.name || 'Người dùng')}</span>
+                            ${t.hasBug && !t.bugResolved ? '<span class="px-1.5 py-0.5 rounded bg-blush/60 text-blushDeep text-[9px] font-extrabold shrink-0">🐞 Lỗi</span>' : ''}
+                            ${t.bugResolved ? '<span class="px-1.5 py-0.5 rounded bg-mint/60 text-mintDeep text-[9px] font-extrabold shrink-0">✅ Đã sửa</span>' : ''}
+                          </div>
+                          <div class="text-[11px] text-inkLight truncate mt-0.5">${escapeHtml(last.text || '')}</div>
+                        </div>
+                        <div class="flex flex-col items-end gap-1 shrink-0">
+                          <span class="text-[9px] font-bold text-inkLight">${escapeHtml((last.time || '').split(' ')[0])}</span>
+                          ${t.unreadAdmin > 0 ? `<span class="px-1.5 py-0.5 rounded-full bg-blushDeep text-white text-[10px] font-extrabold">${t.unreadAdmin}</span>` : ''}
+                        </div>
+                      </button>
+                    `;
+                  }).join('')
+              }
+            </div>
+          `;
+        }
+      } else {
+        const myThread = supportState.threads[actor.uid];
+        const bugCats = ['Lỗi hệ thống', 'Sai đáp án / đề', 'Lỗi giao diện', 'Góp ý tính năng'];
+        panel.innerHTML = `
+          <div class="px-4 py-3.5 bg-gradient-to-r from-blushDeep via-lavenderDeep to-skyDeep text-white flex items-center justify-between gap-2 shrink-0">
+            <div class="flex items-center gap-2.5">
+              <div class="w-9 h-9 rounded-2xl bg-white/25 flex items-center justify-center text-base">💬</div>
+              <div>
+                <div class="font-display font-bold text-sm leading-tight">Hỗ trợ & Feedback Cri & Ge</div>
+                <div class="text-[10px] text-white/90">Chat trực tiếp với Admin • Báo lỗi nhanh</div>
+              </div>
+            </div>
+            <button onclick="toggleSupportChatPanel()" class="w-7 h-7 rounded-lg bg-white/20 hover:bg-white/30 flex items-center justify-center"><i class="fa-solid fa-xmark text-xs"></i></button>
+          </div>
+
+          <div class="grid grid-cols-2 gap-1.5 p-2 bg-creamSoft/80 border-b border-creamSoft shrink-0">
+            <button onclick="setSupportSubTab('chat')" class="py-2 rounded-xl text-xs font-extrabold ${supportState.subTab === 'chat' ? 'bg-white text-lavenderDeep shadow-sm' : 'text-inkLight hover:text-ink'}">
+              💬 Chat trực tiếp Admin
+            </button>
+            <button onclick="setSupportSubTab('feedback')" class="py-2 rounded-xl text-xs font-extrabold ${supportState.subTab === 'feedback' ? 'bg-white text-blushDeep shadow-sm' : 'text-inkLight hover:text-ink'}">
+              🐞 Feedback / Báo lỗi
+            </button>
+          </div>
+
+          ${supportState.subTab === 'feedback' ? `
+            <form onsubmit="handleSendBugFeedback(event)" class="flex-1 overflow-y-auto p-4 space-y-3 bg-cream/30">
+              <div class="p-3 rounded-2xl bg-butter/40 border border-butter text-[11px] text-ink leading-relaxed">
+                Gửi báo lỗi tại đây sẽ tự đính kèm mục bạn đang mở và gửi thẳng vào hộp chat với <strong>Admin</strong> để xử lý ngay!
+              </div>
+              <div>
+                <label class="block text-xs font-extrabold text-inkLight mb-1.5">Loại vấn đề / Góp ý</label>
+                <div class="grid grid-cols-2 gap-1.5">
+                  ${bugCats.map(cat => `
+                    <button type="button" onclick="setSupportBugCategory('${escapeJsInAttr(cat)}')" class="px-2.5 py-2 rounded-xl border-2 text-[11px] font-bold text-left ${supportState.bugCategory === cat ? 'bg-blush/35 border-blushDeep text-blushDeep' : 'bg-white border-creamSoft text-inkLight hover:border-lavender'}">
+                      ${escapeHtml(cat)}
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+              <div>
+                <label class="block text-xs font-extrabold text-inkLight mb-1">Mô tả chi tiết lỗi hoặc góp ý *</label>
+                <textarea id="cg-bug-desc-input" required rows="5" placeholder="VD: Ở Test 3 câu 12 bị lỗi hiển thị, hoặc nút Nộp bài chưa chạy..." class="w-full p-3 rounded-2xl border-2 border-lavender/55 focus:border-blushDeep focus:outline-none text-xs leading-relaxed bg-white"></textarea>
+              </div>
+              <button data-sparkle="1" type="submit" class="w-full py-2.5 rounded-2xl bg-gradient-to-r from-blushDeep to-lavenderDeep text-white font-bold text-xs shadow-sm">
+                🐞 Gửi báo lỗi cho Admin ngay
+              </button>
+            </form>
+          ` : `
+            <div id="cg-support-scroll" class="flex-1 overflow-y-auto p-3.5 space-y-3 bg-cream/30">
+              ${renderSupportMessagesHtml(myThread, false)}
+            </div>
+            <form onsubmit="handleSendSupportMessage(event, '${escapeJsInAttr(actor.uid)}')" class="p-2.5 bg-white border-t-2 border-creamSoft flex items-center gap-1.5 shrink-0">
+              <input id="cg-support-msg-input" type="text" required autocomplete="off" placeholder="Nhắn trực tiếp cho Admin..." class="flex-1 px-3 py-2 rounded-xl border-2 border-lavender/55 focus:border-lavenderDeep focus:outline-none text-xs font-semibold bg-cream/55" />
+              <button type="submit" class="px-3.5 py-2 rounded-xl bg-lavenderDeep text-white font-bold text-xs shrink-0"><i class="fa-solid fa-paper-plane"></i></button>
+            </form>
+          `}
+        `;
+      }
+
+      const newInp = document.getElementById('cg-support-msg-input');
+      if (newInp && existingDraft) {
+        newInp.value = existingDraft;
+        if (wasFocused) newInp.focus();
+      }
+      const newBug = document.getElementById('cg-bug-desc-input');
+      if (newBug && existingBugDraft) {
+        newBug.value = existingBugDraft;
+        if (bugWasFocused) newBug.focus();
+      }
+      const scrollBox = document.getElementById('cg-support-scroll');
+      if (scrollBox && (forceScroll || !wasFocused)) {
+        scrollBox.scrollTop = scrollBox.scrollHeight;
+      }
+    }
+
+    window.setSupportSubTab = (tab) => { supportState.subTab = tab; renderSupportChatBody(true); };
+    window.setSupportBugCategory = (cat) => { supportState.bugCategory = cat; renderSupportChatBody(false); };
+    window.setSupportAdminFilter = (f) => { supportState.adminFilter = f; renderSupportChatBody(false); };
+    window.backToAdminSupportInbox = () => { supportState.activeThreadUid = null; renderSupportChatBody(false); };
+    window.openAdminSupportThread = async (uid) => {
+      supportState.activeThreadUid = uid;
+      renderSupportChatBody(true);
+      await markThreadRead(uid, true);
+    };
+
+    window.toggleSupportBugResolved = async (uid) => {
+      const t = supportState.threads[uid];
+      if (!t) return;
+      t.bugResolved = !t.bugResolved;
+      await saveSupportThread(t);
+      showToast(t.bugResolved ? 'Đã đánh dấu xử lý xong báo lỗi ✅' : 'Đã mở lại trạng thái báo lỗi', 'info');
+      renderSupportChatBody(false);
+    };
+
+    window.handleSendSupportMessage = async (e, targetUid) => {
+      e.preventDefault();
+      const inp = document.getElementById('cg-support-msg-input');
+      const text = (inp ? inp.value : '').trim();
+      if (!text) return;
+      if (inp) inp.value = '';
+
+      const actor = getSupportActor();
+      const threadUid = actor.isAdmin ? targetUid : actor.uid;
+      let thread = supportState.threads[threadUid] || {
+        uid: threadUid,
+        name: actor.name,
+        email: actor.email,
+        role: actor.role,
+        unreadAdmin: 0,
+        unreadUser: 0,
+        hasBug: false,
+        bugResolved: false,
+        updatedAt: Date.now(),
+        messages: []
+      };
+      if (!actor.isAdmin) {
+        thread.name = actor.name;
+        thread.email = actor.email;
+        thread.role = actor.role;
+      }
+      if (!Array.isArray(thread.messages)) thread.messages = [];
+      thread.messages.push({
+        id: 'sup-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5),
+        sender: actor.isAdmin ? 'admin' : 'user',
+        senderName: actor.name,
+        type: 'text',
+        text,
+        time: formatSupportTime(Date.now())
+      });
+      if (thread.messages.length > 120) thread.messages = thread.messages.slice(-120);
+      thread.updatedAt = Date.now();
+      if (actor.isAdmin) {
+        thread.unreadAdmin = 0;
+        thread.unreadUser = (Number(thread.unreadUser) || 0) + 1;
+      } else {
+        thread.unreadUser = 0;
+        thread.unreadAdmin = (Number(thread.unreadAdmin) || 0) + 1;
+      }
+
+      await saveSupportThread(thread);
+      updateSupportBadge();
+      renderSupportChatBody(true);
+    };
+
+    window.handleSendBugFeedback = async (e) => {
+      e.preventDefault();
+      const ta = document.getElementById('cg-bug-desc-input');
+      const text = (ta ? ta.value : '').trim();
+      if (!text) return;
+
+      const actor = getSupportActor();
+      const pageLabel = `${appState.activeTab || 'auth'} (${window.innerWidth}x${window.innerHeight})`;
+      let thread = supportState.threads[actor.uid] || {
+        uid: actor.uid,
+        name: actor.name,
+        email: actor.email,
+        role: actor.role,
+        unreadAdmin: 0,
+        unreadUser: 0,
+        hasBug: true,
+        bugResolved: false,
+        updatedAt: Date.now(),
+        messages: []
+      };
+      thread.name = actor.name;
+      thread.email = actor.email;
+      thread.role = actor.role;
+      thread.hasBug = true;
+      thread.bugResolved = false;
+      if (!Array.isArray(thread.messages)) thread.messages = [];
+      thread.messages.push({
+        id: 'bug-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5),
+        sender: 'user',
+        senderName: actor.name,
+        type: 'bug',
+        category: supportState.bugCategory,
+        page: pageLabel,
+        text,
+        time: formatSupportTime(Date.now())
+      });
+      thread.updatedAt = Date.now();
+      thread.unreadAdmin = (Number(thread.unreadAdmin) || 0) + 1;
+
+      await saveSupportThread(thread);
+      supportState.subTab = 'chat';
+      showToast('Đã gửi Feedback lỗi trực tiếp cho Admin! Cảm ơn bạn 💌', 'success');
+      playSound('correct');
+      updateSupportBadge();
+      renderSupportChatBody(true);
+    };
+
+    (function initFloatingSupportBubble() {
+      const boot = () => {
+        ensureSupportDom();
+        loadSupportLocalCache();
+        updateSupportBadge();
+        setTimeout(() => fetchSupportThreads(true), 1500);
+        startSupportPolling();
+      };
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+      else boot();
+    })(); 
   </script>
 </body>
 </html>
