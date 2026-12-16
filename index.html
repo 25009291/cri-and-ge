@@ -3286,7 +3286,10 @@
       } else {
         appState.viewMode = 'student';
       }
-      appState.activeTab = 'dashboard';
+     appState.activeTab = appState.viewMode === 'teacher' ? 'teacher' : 'dashboard';
+      if (appState.viewMode === 'teacher' && typeof loadAllStudentProgress === 'function') {
+        loadAllStudentProgress(true);
+      }
 
       document.getElementById('auth-screen').classList.add('hidden');
       document.getElementById('app-shell').classList.remove('hidden');
@@ -5704,89 +5707,558 @@
     // =========================================================================
     // 15. TEACHER DASHBOARD (CLASSES + HOMEWORK + PERSONAL IELTS PASSAGE IMPORTER)
     // =========================================================================
-    function renderTeacherView() {
-      const sub = appState.ui.teacherSubTab;
-      return `
-        <div class="space-y-5">
-          <div class="rounded-3xl bg-gradient-to-r from-lavender/60 via-skyPastel/50 to-mint/55 border-2 border-white shadow-soft p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h1 class="font-display text-2xl font-bold text-ink">👩‍🏫 Khu Vực Giáo Viên & Quản Lý Học Liệu</h1>
-              <p class="text-xs sm:text-sm text-inkLight mt-1">Quản lý lớp học, giao bài tập về nhà và tự nhập đề IELTS Reading cá nhân đồng bộ Cloud.</p>
-            </div>
-            <div class="grid grid-cols-2 gap-1.5 p-1 bg-white/85 rounded-2xl shrink-0">
-              <button onclick="appState.ui.teacherSubTab='classes'; renderView();" class="px-4 py-2 rounded-xl text-xs font-extrabold ${sub === 'classes' ? 'bg-lavenderDeep text-white' : 'text-inkLight'}">🏫 Lớp & BTVN</button>
-              <button onclick="appState.ui.teacherSubTab='import_ielts'; renderView();" class="px-4 py-2 rounded-xl text-xs font-extrabold ${sub === 'import_ielts' ? 'bg-mintDeep text-white' : 'text-inkLight'}">📥 Tự nhập Đề IELTS</button>
-            </div>
-          </div>
+    async function loadAllStudentProgress(silent = false) {
+      if (!appState.studentProgressMap) appState.studentProgressMap = {};
+      appState.ui.teacherProgressLoading = true;
+      if (!silent && appState.activeTab === 'teacher') renderView();
 
-          ${sub === 'classes' ? renderTeacherClassesTab() : renderTeacherImportIeltsTab()}
-        </div>
-      `;
+      try {
+        if (firebaseReady && db) {
+          await ensureFirestoreAuth();
+          await loadSharedCloudData();
+          const snap = await getDocs(collection(db, 'artifacts', appId, 'public', 'data', 'progress'));
+          snap.forEach(s => {
+            appState.studentProgressMap[s.id] = s.data() || {};
+          });
+        }
+        (appState.accounts || []).forEach(acc => {
+          if (!appState.studentProgressMap[acc.uid]) {
+            try {
+              const raw = localStorage.getItem('cri_progress_' + acc.uid);
+              if (raw) appState.studentProgressMap[acc.uid] = JSON.parse(raw);
+            } catch (_) {}
+          }
+        });
+      } catch (err) {
+        console.warn('loadAllStudentProgress warning:', err.message);
+      } finally {
+        appState.ui.teacherProgressLoading = false;
+        if (!silent) showToast('Đã đồng bộ tiến độ học viên mới nhất từ Cloud! 📊', 'success');
+        if (appState.activeTab === 'teacher') renderView();
+      }
+    }
+    window.refreshTeacherProgress = () => loadAllStudentProgress(false);
+
+    function getStudentProgressByUid(uid) {
+      if (appState.currentUser && appState.currentUser.uid === uid) return appState.progress || {};
+      return (appState.studentProgressMap && appState.studentProgressMap[uid]) || {};
     }
 
-    function renderTeacherClassesTab() {
-      return `
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          <!-- Create Class & Homework -->
-          <div class="lg:col-span-5 space-y-4">
-            <form onsubmit="handleCreateClass(event)" class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 space-y-3">
-              <h3 class="font-display font-bold text-base text-ink">➕ Tạo lớp học mới</h3>
-              <input id="cls-name" required type="text" placeholder="VD: Lớp IELTS 6.5 — Tối 2-4-6" class="w-full px-3.5 py-2 rounded-xl border-2 border-lavender/50 text-xs font-semibold" />
-              <input id="cls-code" required type="text" placeholder="Mã lớp (VD: IELTS65)" class="w-full px-3.5 py-2 rounded-xl border-2 border-lavender/50 text-xs font-mono font-bold uppercase" />
-              <button type="submit" class="w-full py-2.5 rounded-xl bg-lavenderDeep text-white font-bold text-xs">Tạo lớp & Lưu Cloud</button>
-            </form>
+    function getHomeworkCompletion(prog, hw) {
+      if (!prog || !hw) return { done: false, label: 'Chưa làm' };
+      if (hw.type === 'basic') {
+        const r = prog.completedBasic && prog.completedBasic[hw.targetId];
+        return r ? { done: true, label: `${r.score}/${r.total}` } : { done: false, label: 'Chưa làm' };
+      }
+      if (hw.type === 'ielts') {
+        const r = prog.ieltsScores && prog.ieltsScores[hw.targetId];
+        return r ? { done: true, label: `${r.score}/${r.total}` } : { done: false, label: 'Chưa làm' };
+      }
+      if (hw.type === 'collocations') {
+        const r = prog.collocationScores && prog.collocationScores[hw.targetId];
+        return r ? { done: true, label: `${r.score}/${r.total}` } : { done: false, label: 'Chưa làm' };
+      }
+      if (hw.type === 'flashcards') {
+        const r = prog.flashcardBest && prog.flashcardBest[hw.targetId];
+        const cnt = r ? Object.keys(r).length : 0;
+        return cnt > 0 ? { done: true, label: `${cnt}/3 mục` } : { done: false, label: 'Chưa làm' };
+      }
+      return { done: false, label: 'Chưa làm' };
+    }
 
-            <form onsubmit="handleAddHomework(event)" class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 space-y-3">
-              <h3 class="font-display font-bold text-base text-ink">📋 Giao Bài Tập Về Nhà</h3>
-              <select id="hw-class" class="w-full px-3.5 py-2 rounded-xl border-2 border-lavender/50 text-xs font-bold">
-                ${appState.classes.map(c => `<option value="${c.code}">${escapeHtml(c.name)} (${c.code})</option>`).join('')}
-              </select>
-              <input id="hw-title" required type="text" placeholder="Tên bài tập (VD: Làm Test Thì Hiện Tại Hoàn Thành)" class="w-full px-3.5 py-2 rounded-xl border-2 border-lavender/50 text-xs font-semibold" />
-              <select id="hw-target" class="w-full px-3.5 py-2 rounded-xl border-2 border-lavender/50 text-xs font-bold">
-                <optgroup label="Ngữ pháp & 12 Thì">
-                  ${appState.basicLessons.map(l => `<option value="basic|${l.id}">${escapeHtml(l.title)}</option>`).join('')}
-                </optgroup>
-                <optgroup label="Đề IELTS Reading">
-                  ${appState.ieltsTests.map(t => `<option value="ielts|${t.id}">${escapeHtml(t.title)}</option>`).join('')}
-                </optgroup>
-                <optgroup label="Flashcard">
-                  ${appState.flashcardDecks.map(d => `<option value="flashcards|${d.id}">${escapeHtml(d.title)}</option>`).join('')}
-                </optgroup>
-              </select>
-              <input id="hw-due" type="text" placeholder="Hạn nộp (VD: Thứ 7 tuần này)" class="w-full px-3.5 py-2 rounded-xl border-2 border-lavender/50 text-xs font-semibold" />
-              <button type="submit" class="w-full py-2.5 rounded-xl bg-mintDeep text-white font-bold text-xs">Giao bài ngay</button>
-            </form>
+    window.toggleViewMode = () => {
+      appState.viewMode = appState.viewMode === 'teacher' ? 'student' : 'teacher';
+      appState.activeTab = appState.viewMode === 'teacher' ? 'teacher' : 'dashboard';
+      if (appState.viewMode === 'teacher') loadAllStudentProgress(true);
+      renderChrome();
+      renderView();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      showToast(
+        appState.viewMode === 'teacher'
+          ? 'Đã chuyển sang Trung tâm Giáo viên 👩‍🏫'
+          : 'Đã chuyển sang Góc Học viên 🎒',
+        'info'
+      );
+    };
+
+    window.openHomeworkTarget = (type, targetId) => {
+      if (type === 'basic') {
+        appState.ui.basicLessonId = targetId;
+        appState.ui.basicSubTab = 'test';
+        appState.ui.basicQuizAnswers = {};
+        appState.ui.basicQuizSubmitted = false;
+        navigateTo('basic');
+      } else if (type === 'ielts') {
+        if (typeof window.openIeltsTestRoom === 'function') {
+          window.openIeltsTestRoom(targetId);
+        } else if (typeof window.selectIeltsTest === 'function') {
+          window.selectIeltsTest(targetId);
+          navigateTo('ielts');
+        } else {
+          appState.ui.ieltsTestId = targetId;
+          navigateTo('ielts');
+        }
+      } else if (type === 'collocations') {
+        appState.ui.colViewAll = false;
+        appState.ui.colTopicId = targetId;
+        appState.ui.colSubTab = 'study';
+        navigateTo('collocations');
+      } else if (type === 'flashcards') {
+        appState.ui.fcDeckId = targetId;
+        appState.ui.fcMode = 'learn';
+        appState.ui.fcCardIdx = 0;
+        navigateTo('flashcards');
+      }
+    };
+
+    function renderTeacherView() {
+      const sub = appState.ui.teacherSubTab || 'classes';
+      const students = (appState.accounts || []).filter(a => !a.isSuperAdmin && a.role === 'student');
+      const totalHw = (appState.classes || []).reduce((s, c) => s + (c.homework || []).length, 0);
+      const customTests = (appState.ieltsTests || []).filter(t => t.isCustom).length;
+
+      if (!appState.studentProgressMap && !appState.ui.teacherProgressLoading) {
+        setTimeout(() => loadAllStudentProgress(true), 60);
+      }
+
+      const tabs = [
+        { id: 'classes', label: '🏫 Lớp học', badge: appState.classes.length },
+        { id: 'homework', label: '📋 Giao BTVN', badge: totalHw },
+        { id: 'progress', label: '📊 Tiến độ HS', badge: students.length },
+        { id: 'import_ielts', label: '📥 Nhập đề IELTS', badge: customTests }
+      ];
+
+      return `
+        <div class="space-y-6">
+          <!-- Dedicated Teacher Hero Banner -->
+          <div class="rounded-[2rem] bg-gradient-to-r from-lavender/70 via-skyPastel/55 to-mint/60 border-2 border-white shadow-soft p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div>
+              <span class="inline-block px-3 py-1 rounded-full bg-white/85 text-lavenderDeep font-extrabold text-xs mb-2">👩‍🏫 Không gian làm việc riêng của Giáo viên</span>
+              <h1 class="font-display text-2xl sm:text-3xl font-bold text-ink">Trung Tâm Quản Lý Lớp & Học Viên</h1>
+              <p class="text-xs sm:text-sm text-inkLight mt-1">Tạo lớp nhanh, thêm học viên trực tiếp, giao bài tập 1 chạm và theo dõi điểm số từng em theo thời gian thực.</p>
+            </div>
+            <div class="flex flex-wrap gap-2 shrink-0">
+              <button onclick="refreshTeacherProgress()" class="px-4 py-2.5 rounded-2xl bg-white text-skyDeep font-extrabold text-xs shadow-sm hover:shadow flex items-center gap-1.5">
+                <i class="fa-solid fa-arrows-rotate ${appState.ui.teacherProgressLoading ? 'fa-spin' : ''}"></i> Đồng bộ tiến độ
+              </button>
+              <button onclick="toggleViewMode()" class="px-4 py-2.5 rounded-2xl bg-ink text-white font-extrabold text-xs shadow-sm hover:opacity-90">
+                🎒 Xem góc Học viên
+              </button>
+            </div>
           </div>
 
-          <!-- Class List -->
-          <div class="lg:col-span-7 space-y-4">
-            ${appState.classes.map(c => `
-              <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 space-y-3">
-                <div class="flex items-center justify-between">
-                  <div>
-                    <span class="px-2.5 py-0.5 rounded-lg bg-lavender/45 text-lavenderDeep font-mono text-xs font-extrabold">${escapeHtml(c.code)}</span>
-                    <h3 class="font-display font-bold text-base text-ink mt-1">${escapeHtml(c.name)}</h3>
-                  </div>
-                  <span class="text-xs font-bold text-inkLight">${(c.members || []).length} học viên</span>
-                </div>
-                <div class="text-xs text-inkLight">
-                  <strong>Thành viên:</strong> ${(c.members || []).length ? c.members.map(m => escapeHtml(m.name)).join(', ') : 'Chưa có học viên (tạo mã HV gắn lớp này để học viên tự vào).'}
-                </div>
-                <div class="space-y-1.5">
-                  <div class="text-xs font-extrabold text-ink">Bài tập đã giao (${(c.homework || []).length}):</div>
-                  ${(c.homework || []).map(h => `
-                    <div class="flex items-center justify-between p-2.5 rounded-xl bg-cream/70 text-xs">
-                      <span><strong>${escapeHtml(h.title)}</strong> (${escapeHtml(h.due || 'Linh hoạt')})</span>
-                      <button onclick="deleteHomework('${escapeJsInAttr(c.code)}', '${escapeJsInAttr(h.id)}')" class="text-blushDeep font-bold">Xóa</button>
-                    </div>
-                  `).join('')}
-                </div>
-              </div>
+          <!-- Quick Overview KPIs -->
+          <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <button onclick="setTeacherTab('classes')" class="text-left bg-white rounded-3xl border-2 ${sub === 'classes' ? 'border-lavenderDeep' : 'border-creamSoft'} shadow-card p-4 hover:border-lavenderDeep">
+              <div class="text-xs font-extrabold text-inkLight">Tổng số lớp</div>
+              <div class="font-display text-2xl font-bold text-lavenderDeep mt-1">${appState.classes.length}</div>
+              <div class="text-[11px] text-inkLight mt-0.5">Tạo & xếp học viên vào lớp</div>
+            </button>
+            <button onclick="setTeacherTab('progress')" class="text-left bg-white rounded-3xl border-2 ${sub === 'progress' ? 'border-mintDeep' : 'border-creamSoft'} shadow-card p-4 hover:border-mintDeep">
+              <div class="text-xs font-extrabold text-inkLight">Học viên đã đăng ký</div>
+              <div class="font-display text-2xl font-bold text-mintDeep mt-1">${students.length}</div>
+              <div class="text-[11px] text-inkLight mt-0.5">Xem điểm & sổ tay lỗi sai</div>
+            </button>
+            <button onclick="setTeacherTab('homework')" class="text-left bg-white rounded-3xl border-2 ${sub === 'homework' ? 'border-blushDeep' : 'border-creamSoft'} shadow-card p-4 hover:border-blushDeep">
+              <div class="text-xs font-extrabold text-inkLight">Bài tập đang giao</div>
+              <div class="font-display text-2xl font-bold text-blushDeep mt-1">${totalHw}</div>
+              <div class="text-[11px] text-inkLight mt-0.5">Giao BTVN & xem % hoàn thành</div>
+            </button>
+            <button onclick="setTeacherTab('import_ielts')" class="text-left bg-white rounded-3xl border-2 ${sub === 'import_ielts' ? 'border-skyDeep' : 'border-creamSoft'} shadow-card p-4 hover:border-skyDeep">
+              <div class="text-xs font-extrabold text-inkLight">Đề IELTS tự nhập</div>
+              <div class="font-display text-2xl font-bold text-skyDeep mt-1">${customTests}</div>
+              <div class="text-[11px] text-inkLight mt-0.5">Tổng kho hiện có: ${appState.ieltsTests.length} đề</div>
+            </button>
+          </div>
+
+          <!-- Sub-navigation Tabs -->
+          <div class="flex items-center gap-2 overflow-x-auto no-scrollbar bg-white p-2 rounded-2xl border-2 border-creamSoft shadow-sm">
+            ${tabs.map(t => `
+              <button onclick="setTeacherTab('${t.id}')" class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-2 shrink-0 ${sub === t.id ? 'bg-lavenderDeep text-white shadow-sm' : 'text-inkLight hover:bg-creamSoft hover:text-ink'}">
+                <span>${t.label}</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] ${sub === t.id ? 'bg-white/25 text-white' : 'bg-creamSoft text-inkLight'}">${t.badge}</span>
+              </button>
             `).join('')}
           </div>
+
+          ${sub === 'classes'
+            ? renderTeacherClassesTab()
+            : sub === 'homework'
+              ? renderTeacherHomeworkTab()
+              : sub === 'progress'
+                ? renderTeacherProgressTab()
+                : renderTeacherImportIeltsTab()}
         </div>
       `;
     }
+
+    window.setTeacherTab = (tab) => {
+      appState.ui.teacherSubTab = tab;
+      if (tab === 'progress' || tab === 'homework') loadAllStudentProgress(true);
+      renderView();
+    };
+
+    function renderTeacherClassesTab() {
+      const students = (appState.accounts || []).filter(a => !a.isSuperAdmin && a.role === 'student');
+      return `
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <!-- Create Class Card -->
+          <form onsubmit="handleCreateClass(event)" class="lg:col-span-4 bg-white rounded-3xl border-2 border-lavender/60 shadow-card p-5 space-y-3.5">
+            <div>
+              <h3 class="font-display font-bold text-lg text-ink">➕ Tạo lớp học mới</h3>
+              <p class="text-xs text-inkLight mt-0.5">Để trống mã lớp nếu muốn hệ thống tự sinh mã gọn đẹp.</p>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-inkLight mb-1">Tên lớp học *</label>
+              <input id="cls-name" required type="text" placeholder="VD: Lớp IELTS Foundation — Tối 2-4-6" class="w-full px-3.5 py-2.5 rounded-xl border-2 border-lavender/50 focus:border-lavenderDeep focus:outline-none text-xs font-semibold bg-cream/50" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-inkLight mb-1">Mã lớp (tuỳ chọn)</label>
+              <input id="cls-code" type="text" placeholder="VD: IELTS65 (để trống sẽ tự tạo)" class="w-full px-3.5 py-2.5 rounded-xl border-2 border-lavender/50 focus:border-lavenderDeep focus:outline-none text-xs font-mono font-bold uppercase bg-cream/50" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-inkLight mb-1">Lịch học / Ghi chú (tuỳ chọn)</label>
+              <input id="cls-schedule" type="text" placeholder="VD: Thứ 4 & Thứ 7 — 19:30" class="w-full px-3.5 py-2.5 rounded-xl border-2 border-lavender/50 focus:border-lavenderDeep focus:outline-none text-xs font-semibold bg-cream/50" />
+            </div>
+            <button data-sparkle="1" type="submit" class="w-full py-3 rounded-2xl bg-gradient-to-r from-lavenderDeep to-blushDeep text-white font-bold text-xs sm:text-sm shadow-sm">
+              ✨ Tạo lớp & Lưu lên Cloud
+            </button>
+          </form>
+
+          <!-- Class Cards List -->
+          <div class="lg:col-span-8 space-y-4">
+            ${appState.classes.length === 0
+              ? '<div class="bg-white rounded-3xl border-2 border-creamSoft p-8 text-center text-xs font-bold text-inkLight">Chưa có lớp học nào. Hãy tạo lớp đầu tiên ở khung bên trái nhé!</div>'
+              : appState.classes.map(c => {
+                  const members = c.members || [];
+                  const memberUids = new Set(members.map(m => m.uid));
+                  const availableStudents = students.filter(s => !memberUids.has(s.uid));
+                  return `
+                    <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 space-y-4">
+                      <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3 border-b-2 border-creamSoft pb-3">
+                        <div>
+                          <div class="flex flex-wrap items-center gap-2">
+                            <span class="px-2.5 py-0.5 rounded-lg bg-lavender/45 text-lavenderDeep font-mono text-xs font-extrabold">${escapeHtml(c.code)}</span>
+                            <button onclick="copyTextToClipboard('${escapeJsInAttr(c.code)}', 'Đã sao chép mã lớp ${escapeJsInAttr(c.code)}!')" class="text-[11px] font-bold text-inkLight hover:text-lavenderDeep"><i class="fa-regular fa-copy"></i> Copy mã</button>
+                            ${c.schedule ? `<span class="px-2.5 py-0.5 rounded-lg bg-butter/60 text-butterDeep text-[11px] font-bold">🗓️ ${escapeHtml(c.schedule)}</span>` : ''}
+                          </div>
+                          <h3 class="font-display font-bold text-lg text-ink mt-1">${escapeHtml(c.name)}</h3>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                          <button onclick="openQuickAssignForClass('${escapeJsInAttr(c.code)}')" class="px-3 py-1.5 rounded-xl bg-mint/60 hover:bg-mint text-mintDeep font-extrabold text-xs">+ Giao BTVN</button>
+                          ${c.code !== 'CRIGE01' ? `<button onclick="confirmDeleteClass('${escapeJsInAttr(c.code)}')" class="px-2.5 py-1.5 rounded-xl bg-blush/45 hover:bg-blushDeep hover:text-white text-blushDeep font-bold text-xs" title="Xóa lớp"><i class="fa-solid fa-trash-can"></i></button>` : ''}
+                        </div>
+                      </div>
+
+                      <!-- Direct Student Picker -->
+                      <div class="space-y-2.5">
+                        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                          <div class="text-xs font-extrabold text-ink">👥 Thành viên lớp (${members.length} học viên)</div>
+                          ${availableStudents.length > 0 ? `
+                            <div class="flex items-center gap-1.5">
+                              <select id="add-stu-${escapeHtml(c.code)}" class="px-2.5 py-1.5 rounded-xl border-2 border-mint/60 text-xs font-bold bg-cream/60 max-w-[210px]">
+                                <option value="">-- Chọn học viên thêm vào lớp --</option>
+                                ${availableStudents.map(s => `<option value="${escapeHtml(s.uid)}">${escapeHtml(s.name)} (${escapeHtml(s.email)})</option>`).join('')}
+                              </select>
+                              <button onclick="addStudentToClass('${escapeJsInAttr(c.code)}')" class="px-3 py-1.5 rounded-xl bg-mintDeep text-white font-bold text-xs shrink-0">+ Thêm</button>
+                            </div>
+                          ` : '<span class="text-[11px] text-inkLight">Chưa có thêm tài khoản học viên nào ngoài lớp này.</span>'}
+                        </div>
+
+                        ${members.length === 0
+                          ? '<div class="p-3 rounded-2xl bg-cream/70 text-xs text-inkLight">Chưa có học viên nào. Chọn học viên ở ô thả xuống phía trên để thêm trực tiếp vào lớp!</div>'
+                          : `<div class="flex flex-wrap gap-2">${members.map(m => `
+                              <div class="inline-flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-lavender/20 border border-lavender/60 text-xs">
+                                <button onclick="openStudentDetailModal('${escapeJsInAttr(m.uid)}')" class="font-bold text-ink hover:text-lavenderDeep">${escapeHtml(m.name)}</button>
+                                <button onclick="removeStudentFromClass('${escapeJsInAttr(c.code)}', '${escapeJsInAttr(m.uid)}')" class="text-inkLight hover:text-blushDeep" title="Gỡ khỏi lớp"><i class="fa-solid fa-xmark"></i></button>
+                              </div>
+                            `).join('')}</div>`
+                        }
+                      </div>
+
+                      <div class="pt-1 flex items-center justify-between text-xs text-inkLight">
+                        <span>📋 Đang giao <strong>${(c.homework || []).length}</strong> bài tập về nhà</span>
+                        <button onclick="appState.ui.teacherProgressFilterClass='${escapeJsInAttr(c.code)}'; setTeacherTab('progress');" class="font-extrabold text-lavenderDeep hover:underline">Xem tiến độ lớp này →</button>
+                      </div>
+                    </div>
+                  `;
+                }).join('')
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    function renderTeacherHomeworkTab() {
+      const selectedCls = appState.ui.teacherHwClass || (appState.classes[0] && appState.classes[0].code) || '';
+      const clsObj = appState.classes.find(c => c.code === selectedCls) || appState.classes[0];
+      const members = (clsObj && clsObj.members) || [];
+      const hwList = (clsObj && clsObj.homework) || [];
+      const typeLabel = { basic: '🌱 Ngữ pháp', ielts: '📖 IELTS', collocations: '✨ Collocation', flashcards: '🗂️ Flashcard' };
+
+      return `
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+          <!-- Fast Homework Builder -->
+          <form onsubmit="handleAddHomework(event)" class="lg:col-span-5 bg-white rounded-3xl border-2 border-mint/70 shadow-card p-5 space-y-3.5">
+            <div>
+              <h3 class="font-display font-bold text-lg text-ink">📋 Giao Bài Tập Về Nhà Nhanh</h3>
+              <p class="text-xs text-inkLight mt-0.5">Chỉ cần chọn bài và bấm Giao — để trống tiêu đề hệ thống tự lấy tên bài.</p>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-inkLight mb-1">Giao cho lớp *</label>
+              <select id="hw-class" onchange="appState.ui.teacherHwClass=this.value; renderView();" class="w-full px-3.5 py-2.5 rounded-xl border-2 border-lavender/50 text-xs font-bold bg-cream/50">
+                ${appState.classes.map(c => `<option value="${escapeHtml(c.code)}" ${c.code === selectedCls ? 'selected' : ''}>${escapeHtml(c.name)} (${escapeHtml(c.code)})</option>`).join('')}
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-inkLight mb-1">Chọn bài học / đề luyện tập *</label>
+              <select id="hw-target" onchange="autoFillHwTitle()" class="w-full px-3.5 py-2.5 rounded-xl border-2 border-lavender/50 text-xs font-bold bg-cream/50">
+                <optgroup label="📖 Đề IELTS Reading">
+                  ${appState.ieltsTests.map(t => `<option value="ielts|${escapeHtml(t.id)}">${escapeHtml(t.title)}</option>`).join('')}
+                </optgroup>
+                <optgroup label="🌱 Ngữ pháp & 12 Thì">
+                  ${appState.basicLessons.map(l => `<option value="basic|${escapeHtml(l.id)}">${escapeHtml(l.title)}</option>`).join('')}
+                </optgroup>
+                <optgroup label="✨ Collocation IELTS">
+                  ${appState.collocationTopics.map(t => `<option value="collocations|${escapeHtml(t.id)}">${escapeHtml(t.title)} — ${escapeHtml(t.viTitle)}</option>`).join('')}
+                </optgroup>
+                <optgroup label="🗂️ Flashcard Từ vựng">
+                  ${appState.flashcardDecks.map(d => `<option value="flashcards|${escapeHtml(d.id)}">${escapeHtml(d.title)} (${d.words.length} từ)</option>`).join('')}
+                </optgroup>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-inkLight mb-1">Tiêu đề bài tập (để trống sẽ tự lấy theo bài chọn)</label>
+              <input id="hw-title" type="text" placeholder="VD: Làm đề IELTS Reading Test 3..." class="w-full px-3.5 py-2.5 rounded-xl border-2 border-lavender/50 text-xs font-semibold bg-cream/50" />
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-inkLight mb-1">Hạn nộp</label>
+              <input id="hw-due" type="text" placeholder="VD: Thứ 6 tuần này" class="w-full px-3.5 py-2 rounded-xl border-2 border-lavender/50 text-xs font-semibold bg-cream/50" />
+              <div class="flex flex-wrap gap-1.5 mt-1.5">
+                ${['Ngày mai', 'Thứ 4', 'Thứ 6', 'Chủ nhật', 'Cuối tuần này'].map(d => `
+                  <button type="button" onclick="document.getElementById('hw-due').value='${d}'" class="px-2.5 py-1 rounded-lg bg-creamSoft hover:bg-butter/60 text-[11px] font-bold text-inkLight">${d}</button>
+                `).join('')}
+              </div>
+            </div>
+            <button data-sparkle="1" type="submit" class="w-full py-3 rounded-2xl bg-gradient-to-r from-mintDeep to-skyDeep text-white font-bold text-xs sm:text-sm shadow-sm">
+              🚀 Giao bài tập ngay
+            </button>
+          </form>
+
+          <!-- Assigned Homework List -->
+          <div class="lg:col-span-7 bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 space-y-4">
+            <div class="border-b-2 border-creamSoft pb-3">
+              <h3 class="font-display font-bold text-lg text-ink">📚 BTVN của lớp ${clsObj ? escapeHtml(clsObj.name) : ''}</h3>
+              <p class="text-xs text-inkLight">${members.length} học viên trong lớp • Theo dõi tỷ lệ hoàn thành tự động</p>
+            </div>
+
+            ${hwList.length === 0
+              ? '<div class="p-8 text-center text-xs font-bold text-inkLight">Lớp này chưa có bài tập nào. Chọn bài bên trái để giao ngay nhé!</div>'
+              : `<div class="space-y-3">${hwList.map(h => {
+                  const doneCount = members.filter(m => getHomeworkCompletion(getStudentProgressByUid(m.uid), h).done).length;
+                  const pct = members.length ? Math.round((doneCount / members.length) * 100) : 0;
+                  return `
+                    <div class="p-4 rounded-2xl bg-cream/65 border-2 border-lavender/35 space-y-2.5">
+                      <div class="flex items-start justify-between gap-2">
+                        <div>
+                          <div class="flex flex-wrap items-center gap-1.5 mb-1">
+                            <span class="px-2 py-0.5 rounded-lg bg-white text-lavenderDeep text-[10px] font-extrabold border border-lavender/50">${typeLabel[h.type] || h.type}</span>
+                            <span class="px-2 py-0.5 rounded-lg bg-butter/70 text-butterDeep text-[10px] font-extrabold">⏰ Hạn: ${escapeHtml(h.due || 'Linh hoạt')}</span>
+                          </div>
+                          <div class="font-bold text-sm text-ink">${escapeHtml(h.title)}</div>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                          <button onclick="openHomeworkTarget('${escapeJsInAttr(h.type)}', '${escapeJsInAttr(h.targetId)}')" class="px-2.5 py-1 rounded-xl bg-skyPastel/70 text-skyDeep font-bold text-[11px]">Mở bài</button>
+                          <button onclick="deleteHomework('${escapeJsInAttr(clsObj.code)}', '${escapeJsInAttr(h.id)}')" class="px-2.5 py-1 rounded-xl bg-blush/50 text-blushDeep font-bold text-[11px]">Xóa</button>
+                        </div>
+                      </div>
+                      ${members.length > 0 ? `
+                        <div class="space-y-1">
+                          <div class="text-[11px] font-bold text-mintDeep">Đã hoàn thành: ${doneCount}/${members.length} học viên (${pct}%)</div>
+                          <div class="w-full h-1.5 rounded-full bg-white overflow-hidden">
+                            <div class="h-full bg-mintDeep rounded-full" style="width:${pct}%"></div>
+                          </div>
+                        </div>
+                      ` : ''}
+                    </div>
+                  `;
+                }).join('')}</div>`
+            }
+          </div>
+        </div>
+      `;
+    }
+
+    function renderTeacherProgressTab() {
+      const clsFilter = appState.ui.teacherProgressFilterClass || 'all';
+      const searchQ = (appState.ui.teacherProgressSearch || '').trim().toLowerCase();
+      const allStudents = (appState.accounts || []).filter(a => !a.isSuperAdmin && a.role === 'student');
+
+      const filtered = allStudents.filter(stu => {
+        const matchSearch = !searchQ
+          || (stu.name || '').toLowerCase().includes(searchQ)
+          || (stu.email || '').toLowerCase().includes(searchQ);
+        if (!matchSearch) return false;
+        if (clsFilter === 'all') return true;
+        const cls = appState.classes.find(c => c.code === clsFilter);
+        return cls && (cls.members || []).some(m => m.uid === stu.uid);
+      });
+
+      return `
+        <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 sm:p-6 space-y-4">
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b-2 border-creamSoft pb-4">
+            <div>
+              <h2 class="font-display font-bold text-lg text-ink">📊 Bảng Theo Dõi Tiến Độ Học Viên (${filtered.length})</h2>
+              <p class="text-xs text-inkLight">Bấm <strong>Xem chi tiết</strong> để kiểm tra BTVN đã làm, điểm từng đề và lỗi sai cần kèm thêm.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <input type="text" value="${escapeHtml(appState.ui.teacherProgressSearch || '')}" oninput="appState.ui.teacherProgressSearch=this.value; renderView();" placeholder="Tìm tên hoặc Gmail học viên..." class="px-3.5 py-2 rounded-xl border-2 border-lavender/50 text-xs font-semibold bg-cream/50 w-52" />
+              <select onchange="appState.ui.teacherProgressFilterClass=this.value; renderView();" class="px-3.5 py-2 rounded-xl border-2 border-lavender/50 text-xs font-bold bg-cream/50">
+                <option value="all" ${clsFilter === 'all' ? 'selected' : ''}>Tất cả các lớp</option>
+                ${appState.classes.map(c => `<option value="${escapeHtml(c.code)}" ${clsFilter === c.code ? 'selected' : ''}>${escapeHtml(c.code)} — ${escapeHtml(c.name)}</option>`).join('')}
+              </select>
+            </div>
+          </div>
+
+          ${filtered.length === 0
+            ? `<div class="p-10 text-center space-y-2">
+                 <div class="text-3xl">🎒</div>
+                 <div class="font-display font-bold text-base text-ink">Chưa tìm thấy học viên nào</div>
+                 <p class="text-xs text-inkLight">Hãy kiểm tra bộ lọc lớp học hoặc thêm học viên vào lớp ở mục <strong>🏫 Lớp học</strong>.</p>
+               </div>`
+            : `<div class="grid grid-cols-1 md:grid-cols-2 gap-4">${filtered.map(stu => {
+                const prog = getStudentProgressByUid(stu.uid);
+                const basicDone = Object.keys(prog.completedBasic || {}).length;
+                const ieltsDone = Object.keys(prog.ieltsScores || {}).length;
+                const colDone = Object.keys(prog.collocationScores || {}).length;
+                const nbCnt = (prog.notebook || []).length;
+                const stuClasses = appState.classes.filter(c => (c.members || []).some(m => m.uid === stu.uid));
+                const assignedHw = stuClasses.flatMap(c => c.homework || []);
+                const hwDone = assignedHw.filter(h => getHomeworkCompletion(prog, h).done).length;
+
+                return `
+                  <div class="p-4 rounded-3xl bg-cream/55 border-2 border-lavender/40 hover:border-lavenderDeep space-y-3">
+                    <div class="flex items-start justify-between gap-2">
+                      <div class="flex items-center gap-3">
+                        <div class="w-10 h-10 rounded-2xl bg-gradient-to-br from-blushDeep to-lavenderDeep text-white font-display font-bold text-sm flex items-center justify-center shrink-0">
+                          ${escapeHtml((stu.name || 'H').charAt(0).toUpperCase())}
+                        </div>
+                        <div>
+                          <div class="font-display font-bold text-base text-ink">${escapeHtml(stu.name)}</div>
+                          <div class="text-[11px] text-inkLight">${escapeHtml(stu.email)}</div>
+                        </div>
+                      </div>
+                      <button onclick="openStudentDetailModal('${escapeJsInAttr(stu.uid)}')" class="px-3 py-1.5 rounded-xl bg-lavenderDeep text-white font-bold text-xs shrink-0">Xem chi tiết</button>
+                    </div>
+
+                    <div class="flex flex-wrap gap-1.5">
+                      ${stuClasses.length
+                        ? stuClasses.map(c => `<span class="px-2 py-0.5 rounded-lg bg-white text-lavenderDeep text-[10px] font-extrabold border border-lavender/50">${escapeHtml(c.code)}</span>`).join('')
+                        : '<span class="px-2 py-0.5 rounded-lg bg-butter/60 text-butterDeep text-[10px] font-bold">Chưa xếp lớp</span>'}
+                      ${assignedHw.length ? `<span class="px-2 py-0.5 rounded-lg bg-mint/60 text-mintDeep text-[10px] font-extrabold">BTVN: ${hwDone}/${assignedHw.length}</span>` : ''}
+                    </div>
+
+                    <div class="grid grid-cols-4 gap-2 text-center">
+                      <div class="p-2 rounded-xl bg-white border border-creamSoft">
+                        <div class="text-xs font-extrabold text-mintDeep">${basicDone}/${appState.basicLessons.length}</div>
+                        <div class="text-[10px] text-inkLight font-bold">Ngữ pháp</div>
+                      </div>
+                      <div class="p-2 rounded-xl bg-white border border-creamSoft">
+                        <div class="text-xs font-extrabold text-skyDeep">${ieltsDone}/${appState.ieltsTests.length}</div>
+                        <div class="text-[10px] text-inkLight font-bold">IELTS</div>
+                      </div>
+                      <div class="p-2 rounded-xl bg-white border border-creamSoft">
+                        <div class="text-xs font-extrabold text-lavenderDeep">${colDone}/${appState.collocationTopics.length}</div>
+                        <div class="text-[10px] text-inkLight font-bold">Colloc</div>
+                      </div>
+                      <div class="p-2 rounded-xl bg-white border border-creamSoft">
+                        <div class="text-xs font-extrabold text-blushDeep">${nbCnt}</div>
+                        <div class="text-[10px] text-inkLight font-bold">Lỗi sai</div>
+                      </div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}</div>`
+          }
+        </div>
+      `;
+    }
+
+    window.openStudentDetailModal = (uid) => {
+      const stu = (appState.accounts || []).find(a => a.uid === uid);
+      if (!stu) return;
+      const prog = getStudentProgressByUid(uid);
+      const stuClasses = appState.classes.filter(c => (c.members || []).some(m => m.uid === uid));
+      const assignedHw = stuClasses.flatMap(c => (c.homework || []).map(h => ({ ...h, classCode: c.code })));
+      const ieltsEntries = Object.entries(prog.ieltsScores || {});
+      const basicEntries = Object.entries(prog.completedBasic || {});
+      const nb = prog.notebook || [];
+
+      openModal(`
+        <div class="space-y-4">
+          <div class="flex items-center gap-3 border-b-2 border-creamSoft pb-3">
+            <div class="w-12 h-12 rounded-2xl bg-gradient-to-br from-blushDeep to-lavenderDeep text-white font-display font-bold text-lg flex items-center justify-center shrink-0">
+              ${escapeHtml((stu.name || 'H').charAt(0).toUpperCase())}
+            </div>
+            <div>
+              <h3 class="font-display text-lg font-bold text-ink">${escapeHtml(stu.name)}</h3>
+              <p class="text-xs text-inkLight">${escapeHtml(stu.email)}</p>
+            </div>
+          </div>
+
+          <div class="space-y-2">
+            <div class="text-xs font-extrabold text-lavenderDeep">📋 Bài tập về nhà được giao (${assignedHw.length})</div>
+            ${assignedHw.length === 0
+              ? '<p class="text-xs text-inkLight">Chưa có BTVN nào được giao cho học viên này.</p>'
+              : `<div class="space-y-1.5 max-h-36 overflow-y-auto">${assignedHw.map(h => {
+                  const st = getHomeworkCompletion(prog, h);
+                  return `<div class="flex items-center justify-between p-2.5 rounded-xl bg-cream/70 text-xs">
+                    <span class="font-bold text-ink truncate pr-2">${escapeHtml(h.title)} <span class="text-inkLight">(${escapeHtml(h.classCode)})</span></span>
+                    <span class="px-2 py-0.5 rounded-full font-extrabold text-[10px] shrink-0 ${st.done ? 'bg-mint/65 text-mintDeep' : 'bg-butter/75 text-butterDeep'}">${st.done ? '✅ ' + st.label : '⏳ Chưa làm'}</span>
+                  </div>`;
+                }).join('')}</div>`
+            }
+          </div>
+
+          <div class="space-y-2">
+            <div class="text-xs font-extrabold text-skyDeep">📖 Kết quả Đề IELTS Reading (${ieltsEntries.length})</div>
+            ${ieltsEntries.length === 0
+              ? '<p class="text-xs text-inkLight">Học viên chưa nộp đề IELTS nào.</p>'
+              : `<div class="space-y-1.5 max-h-32 overflow-y-auto">${ieltsEntries.map(([tid, sc]) => {
+                  const tObj = appState.ieltsTests.find(x => x.id === tid);
+                  return `<div class="flex items-center justify-between p-2 rounded-xl bg-skyPastel/30 text-xs">
+                    <span class="font-bold text-ink truncate pr-2">${escapeHtml(tObj ? tObj.title : tid)}</span>
+                    <span class="font-extrabold text-skyDeep shrink-0">${sc.score}/${sc.total}</span>
+                  </div>`;
+                }).join('')}</div>`
+            }
+          </div>
+
+          <div class="space-y-2">
+            <div class="text-xs font-extrabold text-mintDeep">🌱 Ngữ pháp & 12 Thì đã làm (${basicEntries.length}/${appState.basicLessons.length})</div>
+            ${basicEntries.length === 0
+              ? '<p class="text-xs text-inkLight">Chưa hoàn thành bài test ngữ pháp nào.</p>'
+              : `<div class="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">${basicEntries.map(([lid, sc]) => {
+                  const lObj = appState.basicLessons.find(x => x.id === lid);
+                  return `<span class="px-2.5 py-1 rounded-xl bg-mint/35 text-[11px] font-bold text-ink">${escapeHtml(lObj ? lObj.title.split(':')[0] : lid)}: <strong class="text-mintDeep">${sc.score}/${sc.total}</strong></span>`;
+                }).join('')}</div>`
+            }
+          </div>
+
+          <div class="space-y-2">
+            <div class="text-xs font-extrabold text-blushDeep">🔖 Lỗi sai cần kèm thêm (${nb.length})</div>
+            ${nb.length === 0
+              ? '<p class="text-xs text-inkLight">Sổ tay lỗi sai đang trống.</p>'
+              : `<div class="space-y-1.5 max-h-32 overflow-y-auto">${nb.slice(0, 8).map(n => `
+                  <div class="p-2 rounded-xl bg-blush/20 text-[11px]">
+                    <strong class="text-blushDeep">[${escapeHtml(n.category)}]</strong> ${escapeHtml(n.itemTitle)} — <span class="text-inkLight">${escapeHtml(n.answer)}</span>
+                  </div>
+                `).join('')}</div>`
+            }
+          </div>
+        </div>
+      `);
+    };
 
     function renderTeacherImportIeltsTab() {
       const customTests = appState.ieltsTests.filter(t => t.isCustom);
@@ -5795,7 +6267,7 @@
           <form onsubmit="handleImportCustomIelts(event)" class="lg:col-span-7 bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 sm:p-6 space-y-3.5">
             <h3 class="font-display font-bold text-lg text-ink">📥 Tự Nhập Đề IELTS Reading Cá Nhân (Đồng bộ Cloud)</h3>
             <p class="text-xs text-inkLight leading-relaxed">
-              Dán bài đọc và câu hỏi từ bộ sách bạn đã mua vào đây để hai anh em cùng luyện với đủ đồng hồ bấm giờ, bút highlight và tự chấm điểm trên mọi thiết bị.
+              Dán bài đọc và câu hỏi từ bộ sách của bạn vào đây để học viên luyện với đủ đồng hồ bấm giờ, bút highlight và tự chấm điểm trên mọi thiết bị.
             </p>
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -5833,11 +6305,11 @@
                 <div class="p-3.5 rounded-2xl bg-cream/70 border border-lavender/40 flex items-center justify-between gap-2">
                   <div>
                     <div class="font-bold text-xs text-ink">${escapeHtml(t.title)}</div>
-                    <div class="text-[11px] text-inkLight">${t.paragraphs.length} đoạn • ${t.questions.length} câu hỏi</div>
+                    <div class="text-[11px] text-inkLight">${(t.paragraphs || []).length} đoạn • ${(t.questions || []).length} câu hỏi</div>
                   </div>
                   <div class="flex gap-1.5 shrink-0">
-                    <button onclick="selectIeltsTest('${t.id}'); navigateTo('ielts');" class="px-2.5 py-1 rounded-lg bg-skyPastel/70 text-skyDeep font-bold text-[11px]">Luyện</button>
-                    <button onclick="deleteCustomIelts('${t.id}')" class="px-2.5 py-1 rounded-lg bg-blush/50 text-blushDeep font-bold text-[11px]">Xóa</button>
+                    <button onclick="openHomeworkTarget('ielts', '${escapeJsInAttr(t.id)}')" class="px-2.5 py-1 rounded-lg bg-skyPastel/70 text-skyDeep font-bold text-[11px]">Luyện</button>
+                    <button onclick="deleteCustomIelts('${escapeJsInAttr(t.id)}')" class="px-2.5 py-1 rounded-lg bg-blush/50 text-blushDeep font-bold text-[11px]">Xóa</button>
                   </div>
                 </div>
               `).join('')
@@ -5847,30 +6319,103 @@
       `;
     }
 
+    window.autoFillHwTitle = () => {
+      const sel = document.getElementById('hw-target');
+      const inp = document.getElementById('hw-title');
+      if (!sel || !inp) return;
+      const optText = sel.options[sel.selectedIndex]?.text || '';
+      if (optText) inp.value = 'Hoàn thành: ' + optText;
+    };
+
+    window.openQuickAssignForClass = (code) => {
+      appState.ui.teacherHwClass = code;
+      appState.ui.teacherSubTab = 'homework';
+      renderView();
+    };
+
     window.handleCreateClass = async (e) => {
       e.preventDefault();
       const name = document.getElementById('cls-name').value.trim();
-      const code = document.getElementById('cls-code').value.trim().toUpperCase();
-      if (appState.classes.some(c => c.code === code)) { showToast('Mã lớp đã tồn tại!', 'warn'); return; }
-      const newCls = { code, name, teacherUid: appState.currentUser.uid, members: [], homework: [] };
+      let code = (document.getElementById('cls-code').value || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+      const schedule = (document.getElementById('cls-schedule')?.value || '').trim();
+      if (!code) {
+        code = 'LOP' + Math.random().toString(36).substring(2, 6).toUpperCase();
+      }
+      if (appState.classes.some(c => c.code === code)) {
+        showToast('Mã lớp đã tồn tại, hãy chọn mã khác!', 'warn');
+        return;
+      }
+      const newCls = { code, name, schedule, teacherUid: appState.currentUser.uid, members: [], homework: [] };
       appState.classes.unshift(newCls);
       await savePublicDoc('classes', code, newCls);
       showToast('Đã tạo lớp ' + code + ' và đồng bộ Cloud! 🏫', 'success');
       renderView();
     };
 
+    window.confirmDeleteClass = (code) => {
+      const cls = appState.classes.find(c => c.code === code);
+      if (!cls) return;
+      openModal(`
+        <div class="text-center space-y-3.5">
+          <div class="text-3xl">🗑️</div>
+          <h3 class="font-display text-lg font-bold text-ink">Xóa lớp ${escapeHtml(cls.name)}?</h3>
+          <p class="text-xs text-inkLight">Danh sách BTVN của lớp <strong>${escapeHtml(code)}</strong> sẽ bị xóa, tài khoản học viên vẫn giữ nguyên.</p>
+          <div class="flex justify-center gap-2 pt-2">
+            <button onclick="closeModal()" class="px-4 py-2 rounded-xl bg-creamSoft text-ink font-bold text-xs">Hủy</button>
+            <button onclick="executeDeleteClass('${escapeJsInAttr(code)}')" class="px-5 py-2 rounded-xl bg-blushDeep text-white font-bold text-xs">Xóa lớp</button>
+          </div>
+        </div>
+      `);
+    };
+
+    window.executeDeleteClass = async (code) => {
+      closeModal();
+      appState.classes = appState.classes.filter(c => c.code !== code);
+      await deletePublicDoc('classes', code);
+      showToast('Đã xóa lớp ' + code + '.', 'info');
+      renderView();
+    };
+
+    window.addStudentToClass = async (clsCode) => {
+      const sel = document.getElementById('add-stu-' + clsCode);
+      const uid = sel ? sel.value : '';
+      if (!uid) { showToast('Hãy chọn một học viên trước khi bấm Thêm!', 'warn'); return; }
+      const cls = appState.classes.find(c => c.code === clsCode);
+      const stu = (appState.accounts || []).find(a => a.uid === uid);
+      if (!cls || !stu) return;
+      if (!cls.members) cls.members = [];
+      if (!cls.members.some(m => m.uid === stu.uid)) {
+        cls.members.push({ uid: stu.uid, name: stu.name, email: stu.email });
+        await savePublicDoc('classes', cls.code, cls);
+        showToast(`Đã thêm ${stu.name} vào lớp ${cls.code}! 🎉`, 'success');
+      }
+      renderView();
+    };
+
+    window.removeStudentFromClass = async (clsCode, uid) => {
+      const cls = appState.classes.find(c => c.code === clsCode);
+      if (!cls) return;
+      cls.members = (cls.members || []).filter(m => m.uid !== uid);
+      await savePublicDoc('classes', cls.code, cls);
+      showToast('Đã gỡ học viên khỏi lớp.', 'info');
+      renderView();
+    };
+
     window.handleAddHomework = async (e) => {
       e.preventDefault();
       const clsCode = document.getElementById('hw-class').value;
-      const title = document.getElementById('hw-title').value.trim();
-      const [type, targetId] = document.getElementById('hw-target').value.split('|');
-      const due = document.getElementById('hw-due').value.trim() || 'Tuần này';
+      const targetSel = document.getElementById('hw-target');
+      const [type, targetId] = targetSel.value.split('|');
+      const fallbackTitle = 'Hoàn thành: ' + (targetSel.options[targetSel.selectedIndex]?.text || 'Bài tập');
+      const title = (document.getElementById('hw-title').value || '').trim() || fallbackTitle;
+      const due = (document.getElementById('hw-due').value || '').trim() || 'Tuần này';
       const cls = appState.classes.find(c => c.code === clsCode);
       if (!cls) return;
       if (!cls.homework) cls.homework = [];
       cls.homework.unshift({ id: 'hw-' + Date.now(), title, type, targetId, due });
+      appState.ui.teacherHwClass = clsCode;
       await savePublicDoc('classes', cls.code, cls);
-      showToast('Đã giao bài tập thành công! 📋', 'success');
+      showToast('Đã giao bài tập cho lớp ' + clsCode + '! 📋', 'success');
       renderView();
     };
 
@@ -5879,6 +6424,7 @@
       if (!cls) return;
       cls.homework = (cls.homework || []).filter(h => h.id !== hwId);
       await savePublicDoc('classes', cls.code, cls);
+      showToast('Đã xóa bài tập khỏi lớp.', 'info');
       renderView();
     };
 
