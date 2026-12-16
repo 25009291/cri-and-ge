@@ -8116,6 +8116,205 @@
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
       else boot();
     })(); 
+    // =========================================================================
+    // 17. EXPANDED GRAMMAR QUIZ (30 QUESTIONS / LESSON, 4 TYPES — AUTO-LOADS .ZIP OR .JS)
+    // =========================================================================
+    function hydrateExpandedGrammarBank() {
+      if (!window.EXTRA_GRAMMAR_QUIZZES || !Array.isArray(appState.basicLessons)) return;
+      appState.basicLessons.forEach(lesson => {
+        const extra = window.EXTRA_GRAMMAR_QUIZZES[lesson.id];
+        if (Array.isArray(extra) && extra.length >= 30) {
+          lesson.quiz = extra;
+        }
+      });
+      if (appState.activeTab === 'basic') renderView();
+    }
+
+    (async function loadGrammarBankAuto() {
+      if (window.EXTRA_GRAMMAR_QUIZZES) { hydrateExpandedGrammarBank(); return; }
+      const parseAndHydrate = (jsText) => {
+        const start = jsText.indexOf('{');
+        const end = jsText.lastIndexOf('}');
+        if (start >= 0 && end > start) {
+          window.EXTRA_GRAMMAR_QUIZZES = JSON.parse(jsText.slice(start, end + 1));
+          hydrateExpandedGrammarBank();
+          return true;
+        }
+        return false;
+      };
+
+      // 1) Tự đọc trực tiếp file grammar_bank.zip (không cần giải nén thủ công)
+      try {
+        const res = await fetch('grammar_bank.zip?v=' + Date.now());
+        if (res.ok) {
+          const buf = await res.arrayBuffer();
+          const dv = new DataView(buf);
+          if (dv.getUint32(0, true) === 0x04034b50) {
+            const comp = dv.getUint16(8, true);
+            const csize = dv.getUint32(18, true);
+            const fnlen = dv.getUint16(26, true);
+            const exlen = dv.getUint16(28, true);
+            const startOff = 30 + fnlen + exlen;
+            const rawSlice = buf.slice(startOff, startOff + csize);
+            let text = '';
+            if (comp === 0) {
+              text = new TextDecoder('utf-8').decode(rawSlice);
+            } else if (comp === 8 && typeof DecompressionStream !== 'undefined') {
+              const stream = new Blob([rawSlice]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+              text = await new Response(stream).text();
+            }
+            if (text && parseAndHydrate(text)) return;
+          }
+        }
+      } catch (err) {
+        console.warn('ZIP grammar bank fallback:', err.message);
+      }
+
+      // 2) Dự phòng: nếu kho có grammar_bank.js thì tự nạp
+      const s = document.createElement('script');
+      s.src = 'grammar_bank.js?v=' + Date.now();
+      s.onload = () => hydrateExpandedGrammarBank();
+      document.head.appendChild(s);
+    })();
+
+    function normalizeFillAnswer(str) {
+      return String(str || '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/’/g, "'");
+    }
+
+    function isBasicQuestionCorrect(q, userAns) {
+      if (userAns === undefined || userAns === null || userAns === '') return false;
+      if (q.type === 'fill') {
+        const norm = normalizeFillAnswer(userAns);
+        const accepted = Array.isArray(q.accept) ? q.accept : [q.answer];
+        return accepted.some(a => normalizeFillAnswer(a) === norm);
+      }
+      return userAns === q.answer;
+    }
+
+    window.typeBasicFill = (idx, val) => {
+      appState.ui.basicQuizAnswers[idx] = val;
+    };
+
+    window.setBasicQuizFilter = (flt) => {
+      appState.ui.basicQuizTypeFilter = flt;
+      renderView();
+    };
+
+    renderBasicQuiz = function(lesson) {
+      const quiz = lesson.quiz || [];
+      const ans = appState.ui.basicQuizAnswers || {};
+      const submitted = !!appState.ui.basicQuizSubmitted;
+      const filter = appState.ui.basicQuizTypeFilter || 'all';
+      const typeMeta = {
+        mcq: { label: 'Trắc nghiệm', cls: 'bg-lavender/45 text-lavenderDeep' },
+        fill: { label: 'Điền từ', cls: 'bg-skyPastel/70 text-skyDeep' },
+        error: { label: 'Tìm lỗi sai', cls: 'bg-blush/55 text-blushDeep' },
+        rewrite: { label: 'Viết lại câu', cls: 'bg-mint/65 text-mintDeep' }
+      };
+
+      let score = 0;
+      let answeredCount = 0;
+      quiz.forEach((q, i) => {
+        if (ans[i] !== undefined && String(ans[i]).trim() !== '') answeredCount++;
+        if (submitted && isBasicQuestionCorrect(q, ans[i])) score++;
+      });
+
+      const visible = quiz
+        .map((q, idx) => ({ q, idx, t: q.type || 'mcq' }))
+        .filter(item => filter === 'all' || item.t === filter);
+
+      return `
+        <div class="space-y-4">
+          <div class="p-4 rounded-2xl bg-lavender/20 border border-lavender flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div class="text-xs sm:text-sm font-bold text-ink">
+              ${submitted
+                ? `🎉 Kết quả: <span class="text-mintDeep text-base font-extrabold">${score} / ${quiz.length}</span> câu đúng (${Math.round((score / Math.max(1, quiz.length)) * 100)}%)`
+                : `📝 Bộ đề mở rộng <strong>${quiz.length} câu</strong> đa dạng (Đã làm ${answeredCount}/${quiz.length} câu)`}
+            </div>
+            <div class="flex flex-wrap gap-1.5">
+              ${[
+                { id: 'all', label: `Tất cả (${quiz.length})` },
+                { id: 'mcq', label: 'Trắc nghiệm' },
+                { id: 'fill', label: 'Điền từ' },
+                { id: 'error', label: 'Tìm lỗi sai' },
+                { id: 'rewrite', label: 'Viết lại câu' }
+              ].map(f => `
+                <button onclick="setBasicQuizFilter('${f.id}')" class="px-2.5 py-1 rounded-xl text-[11px] font-extrabold ${filter === f.id ? 'bg-lavenderDeep text-white' : 'bg-white text-inkLight border border-lavender/40'}">${f.label}</button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="space-y-3.5">
+            ${visible.map(({ q, idx, t }) => {
+              const userAns = ans[idx];
+              const ok = submitted && isBasicQuestionCorrect(q, userAns);
+              const meta = typeMeta[t] || typeMeta.mcq;
+              return `
+                <div class="p-4 rounded-2xl border-2 ${submitted ? (ok ? 'bg-mint/15 border-mintDeep/60' : 'bg-blush/15 border-blushDeep/60') : 'bg-cream/60 border-creamSoft'} space-y-3">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="px-2.5 py-0.5 rounded-lg text-[10px] font-extrabold ${meta.cls}">${meta.label}</span>
+                    <span class="text-[11px] font-extrabold text-inkLight">Câu ${idx + 1}/${quiz.length}</span>
+                  </div>
+                  <div class="font-bold text-sm text-ink leading-relaxed">${escapeHtml(q.q)}</div>
+
+                  ${t === 'fill' ? `
+                    <div class="flex flex-col sm:flex-row sm:items-center gap-2">
+                      <input type="text" ${submitted ? 'disabled' : ''} value="${escapeHtml(userAns || '')}" oninput="typeBasicFill(${idx}, this.value)" placeholder="Nhập đáp án của bạn..." class="flex-1 px-3.5 py-2.5 rounded-xl border-2 ${submitted ? (ok ? 'border-mintDeep bg-mint/20' : 'border-blushDeep bg-blush/20') : 'border-lavender/55 bg-white focus:border-lavenderDeep focus:outline-none'} text-sm font-bold text-ink" />
+                      ${submitted && !ok ? `<span class="text-xs font-extrabold text-mintDeep">Đáp án đúng: ${escapeHtml(q.answer)}</span>` : ''}
+                    </div>
+                  ` : `
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      ${(q.options || []).map((opt, oi) => {
+                        let cls = 'bg-white border-lavender/40 text-ink hover:border-lavenderDeep';
+                        if (submitted) {
+                          if (oi === q.answer) cls = 'bg-mint/65 border-mintDeep font-extrabold text-ink';
+                          else if (userAns === oi && oi !== q.answer) cls = 'bg-blush/65 border-blushDeep text-ink';
+                        } else if (userAns === oi) {
+                          cls = 'bg-lavender/40 border-lavenderDeep text-lavenderDeep font-extrabold';
+                        }
+                        return `<button ${submitted ? 'disabled' : ''} onclick="pickBasicOption(${idx}, ${oi})" class="px-3.5 py-2.5 rounded-xl border-2 text-left text-xs sm:text-sm ${cls}">${escapeHtml(opt)}</button>`;
+                      }).join('')}
+                    </div>
+                  `}
+
+                  ${submitted ? `<div class="text-xs text-inkLight bg-white/90 p-2.5 rounded-xl leading-relaxed"><strong>💡 Giải thích:</strong> ${escapeHtml(q.explain || '')}</div>` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+
+          <div class="flex justify-end gap-2 pt-2">
+            ${!submitted
+              ? `<button data-sparkle="1" onclick="submitBasicQuiz('${escapeJsInAttr(lesson.id)}')" class="px-6 py-3 rounded-2xl bg-gradient-to-r from-blushDeep to-lavenderDeep text-white font-bold text-sm shadow-card">Nộp bài & Chấm điểm (${quiz.length} câu)</button>`
+              : `<button onclick="resetBasicQuiz()" class="px-5 py-2.5 rounded-2xl bg-butter/85 text-butterDeep font-bold text-sm">🔄 Làm lại bài test</button>`
+            }
+          </div>
+        </div>
+      `;
+    };
+
+    window.submitBasicQuiz = (lessonId) => {
+      const lesson = appState.basicLessons.find(l => l.id === lessonId);
+      if (!lesson) return;
+      appState.ui.basicQuizSubmitted = true;
+      let score = 0;
+      lesson.quiz.forEach((q, i) => {
+        if (isBasicQuestionCorrect(q, appState.ui.basicQuizAnswers[i])) {
+          score++;
+        } else {
+          const correctText = q.type === 'fill' ? q.answer : (q.options ? q.options[q.answer] : q.answer);
+          addMistakeToNotebook('Ngữ pháp', lesson.title, `${q.q} → Đáp án: ${correctText}`, q.explain || '');
+        }
+      });
+      const prev = appState.progress.completedBasic[lessonId];
+      if (!prev || score >= prev.score) {
+        appState.progress.completedBasic[lessonId] = { score, total: lesson.quiz.length };
+      }
+      saveUserProgress();
+      if (score >= Math.ceil(lesson.quiz.length * 0.85)) triggerConfetti();
+      else playSound('correct');
+      renderView();
+    };
   </script>
 </body>
 </html>
