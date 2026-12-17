@@ -10714,6 +10714,72 @@
       if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
       else boot();
     })();
+    // =========================================================================
+    // 21B. FIX NAVBAR INJECTION FOR "LUYỆN ĐỀ" (UNIVERSAL MENU MATCHER)
+    // =========================================================================
+    syncPracticeNavUI = function() {
+      if (_practiceNavLock) return;
+      _practiceNavLock = true;
+      try {
+        const isPracticeActive = appState.activeTab === 'practice';
+        const candidates = Array.from(document.querySelectorAll('button, a')).filter(el => {
+          if (el.closest('#main-content') || el.closest('#cg-exam-overlay') || el.closest('#cg-chat-panel')) return false;
+          if (el.getAttribute('data-nav-practice') === '1') return false;
+          const oc = (el.getAttribute('onclick') || '').toLowerCase();
+          const txt = (el.textContent || '').trim().toLowerCase();
+          return oc.includes("'ielts'") || oc.includes('"ielts"') || (txt.includes('ielts') && txt.length < 30);
+        });
+
+        const handledParents = new Set();
+        candidates.forEach(anchor => {
+          const parent = anchor.parentElement;
+          if (!parent || handledParents.has(parent)) return;
+          handledParents.add(parent);
+
+          let pBtn = parent.querySelector('[data-nav-practice="1"]');
+          if (!pBtn) {
+            pBtn = anchor.cloneNode(true);
+            pBtn.setAttribute('data-nav-practice', '1');
+            pBtn.setAttribute('onclick', 'openPracticeTab()');
+            pBtn.removeAttribute('id');
+            const icon = pBtn.querySelector('i');
+            if (icon) icon.className = 'fa-solid fa-graduation-cap';
+            let replaced = false;
+            const walker = document.createTreeWalker(pBtn, NodeFilter.SHOW_TEXT, null);
+            let node;
+            while ((node = walker.nextNode())) {
+              if (node.nodeValue && node.nodeValue.trim()) {
+                node.nodeValue = ' Luyện đề';
+                replaced = true;
+                break;
+              }
+            }
+            if (!replaced) pBtn.innerHTML = '<i class="fa-solid fa-graduation-cap"></i><span> Luyện đề</span>';
+            parent.insertBefore(pBtn, anchor.nextSibling);
+          }
+
+          if (isPracticeActive) {
+            pBtn.classList.add('bg-lavender/55', 'text-lavenderDeep', 'shadow-sm');
+            pBtn.classList.remove('text-inkLight');
+          } else {
+            pBtn.classList.remove('bg-lavender/55', 'text-lavenderDeep', 'shadow-sm');
+          }
+        });
+      } finally {
+        _practiceNavLock = false;
+      }
+    };
+
+    if (typeof renderChrome === 'function' && !window.__practiceChromeHooked) {
+      window.__practiceChromeHooked = true;
+      const _origRenderChromeForPractice = renderChrome;
+      renderChrome = function() {
+        _origRenderChromeForPractice();
+        syncPracticeNavUI();
+      };
+    }
+    syncPracticeNavUI();
+    setTimeout(syncPracticeNavUI, 600);
   </script>
 </body>
 </html>
