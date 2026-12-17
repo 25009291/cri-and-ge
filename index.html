@@ -11511,10 +11511,114 @@
           btn.classList.add('text-ink');
         }
       }
-
-      function createSidebarNavButton(templateBtn, subKey, iconClass, labelText, onclickCode) {
+function createSidebarNavButton(templateBtn, subKey, iconClass, labelText, onclickCode) {
         const btn = templateBtn.cloneNode(true);
-        btn.style.
+        btn.style.display = '';
+        btn.removeAttribute('id');
+        btn.removeAttribute('data-hidden-by-practice');
+        btn.setAttribute('data-practice-item', '1');
+        btn.setAttribute('data-practice-sub', subKey);
+        btn.setAttribute('onclick', onclickCode);
+
+        const icon = btn.querySelector('i');
+        if (icon) icon.className = iconClass;
+
+        let textDone = false;
+        const walker = document.createTreeWalker(btn, NodeFilter.SHOW_TEXT, null);
+        let node;
+        while ((node = walker.nextNode())) {
+          if (node.nodeValue && node.nodeValue.trim()) {
+            node.nodeValue = ' ' + labelText;
+            textDone = true;
+            break;
+          }
+        }
+        if (!textDone) {
+          btn.innerHTML = `<i class="${iconClass}"></i><span>${labelText}</span>`;
+        }
+        return btn;
+      }
+
+      // Tạo mục chính to "LUYỆN ĐỀ" ngang hàng với "LUYỆN THI IELTS" và "TIẾNG ANH NỀN TẢNG"
+      syncPracticeNavUI = function() {
+        if (_practiceNavLock) return;
+        _practiceNavLock = true;
+        try {
+          const mainContainer = getRealMainContainer();
+
+          // 1) Gỡ nút "Luyện đề" cũ bị đặt nhầm dưới mục LUYỆN THI IELTS
+          document.querySelectorAll('[data-nav-practice="1"]').forEach(el => el.remove());
+
+          // 2) Ẩn nút IELTS gốc dưới mục LUYỆN THI IELTS (vì đã dời vào nhóm LUYỆN ĐỀ)
+          Array.from(document.querySelectorAll('button, a')).forEach(el => {
+            if (el.closest('#cg-exam-overlay') || el.closest('#cg-chat-panel')) return;
+            if (mainContainer && mainContainer.contains(el)) return;
+            if (el.getAttribute('data-practice-item') === '1') return;
+            const oc = (el.getAttribute('onclick') || '').toLowerCase();
+            if (oc.includes("navigateto('ielts')") || oc.includes('navigateto("ielts")')) {
+              if (el.style.display !== 'none') el.style.display = 'none';
+            }
+          });
+
+          // 3) Tìm tiêu đề nhóm "TIẾNG ANH NỀN TẢNG" trên sidebar (máy tính & điện thoại)
+          const sectionHeaders = Array.from(document.querySelectorAll('div, p, span, h2, h3, h4, li')).filter(el => {
+            if (el.children.length > 0) return false;
+            if (el.closest('#cg-exam-overlay') || el.closest('#cg-chat-panel')) return false;
+            if (mainContainer && mainContainer.contains(el)) return false;
+            if (el.closest('[data-practice-group="1"]')) return false;
+            return (el.textContent || '').trim().toLowerCase() === 'tiếng anh nền tảng';
+          });
+
+          const processedHosts = new Set();
+          sectionHeaders.forEach(baseHeader => {
+            const parent1 = baseHeader.parentElement;
+            if (!parent1) return;
+
+            const parentText = (parent1.textContent || '').toLowerCase();
+            const isFlatNav = parentText.includes('luyện thi ielts') && parentText.includes('tiếng anh nền tảng');
+            const hostContainer = isFlatNav ? parent1 : parent1.parentElement;
+            const insertBeforeNode = isFlatNav ? baseHeader : parent1;
+            if (!hostContainer || processedHosts.has(hostContainer)) return;
+            processedHosts.add(hostContainer);
+
+            let groupWrap = hostContainer.querySelector('[data-practice-group="1"]');
+            if (!groupWrap) {
+              const templateBtn = hostContainer.querySelector('[onclick*="collocations"]')
+                || hostContainer.querySelector('[onclick*="basic"]')
+                || hostContainer.querySelector('button[onclick*="navigateTo"]');
+              if (!templateBtn) return;
+
+              groupWrap = document.createElement('div');
+              groupWrap.setAttribute('data-practice-group', '1');
+              groupWrap.className = isFlatNav ? 'space-y-1 pt-3' : (parent1.className || 'space-y-1');
+
+              const groupTitle = baseHeader.cloneNode(true);
+              groupTitle.textContent = 'LUYỆN ĐỀ';
+              groupWrap.appendChild(groupTitle);
+
+              groupWrap.appendChild(createSidebarNavButton(
+                templateBtn, 'thpt', 'fa-solid fa-graduation-cap', 'Luyện đề ĐHQG', "openPracticeTab('thpt')"
+              ));
+              groupWrap.appendChild(createSidebarNavButton(
+                templateBtn, 'ielts', 'fa-solid fa-book-open-reader', 'Luyện đề IELTS', "openPracticeTab('ielts')"
+              ));
+
+              hostContainer.insertBefore(groupWrap, insertBeforeNode);
+            }
+
+            const btnThpt = groupWrap.querySelector('[data-practice-sub="thpt"]');
+            const btnIelts = groupWrap.querySelector('[data-practice-sub="ielts"]');
+            if (btnThpt) applySidebarBtnActiveState(btnThpt, appState.activeTab === 'practice');
+            if (btnIelts) applySidebarBtnActiveState(btnIelts, appState.activeTab === 'ielts');
+          });
+        } finally {
+          _practiceNavLock = false;
+        }
+      };
+      syncPracticeNavUI();
+      setTimeout(syncPracticeNavUI, 350);
+      if (appState.activeTab === 'practice') renderView();
+    })();
   </script>
 </body>
 </html>
