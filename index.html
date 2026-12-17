@@ -10198,6 +10198,522 @@
         </div>
       `;
     };
+    // =========================================================================
+    // 21. LUYỆN ĐỀ HUB — LUYỆN THI ĐẠI HỌC (THPT QUỐC GIA 40 CÂU / 50 PHÚT)
+    // =========================================================================
+    const practiceState = {
+      loaded: false,
+      loading: false,
+      exams: [],
+      category: 'thpt',
+      groupFilter: 'all',
+      searchQuery: '',
+      activeExamId: null,
+      answers: {},
+      submitted: false,
+      reviewFilter: 'all',
+      startedAt: null,
+      remainSec: 3000,
+      timerId: null
+    };
+
+    async function loadThptExamsBank() {
+      if (practiceState.loaded || practiceState.loading) return;
+      practiceState.loading = true;
+      try {
+        const res = await fetch('thpt_exams_bank.zip?v=' + Date.now());
+        if (res.ok) {
+          const buf = await res.arrayBuffer();
+          const dv = new DataView(buf);
+          if (dv.getUint32(0, true) === 0x04034b50) {
+            const comp = dv.getUint16(8, true);
+            const csize = dv.getUint32(18, true);
+            const fnlen = dv.getUint16(26, true);
+            const exlen = dv.getUint16(28, true);
+            const startOff = 30 + fnlen + exlen;
+            const rawSlice = buf.slice(startOff, startOff + csize);
+            let text = '';
+            if (comp === 0) {
+              text = new TextDecoder('utf-8').decode(rawSlice);
+            } else if (comp === 8 && typeof DecompressionStream !== 'undefined') {
+              const stream = new Blob([rawSlice]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+              text = await new Response(stream).text();
+            }
+            if (text) {
+              const parsed = JSON.parse(text);
+              if (Array.isArray(parsed) && parsed.length > 0) {
+                practiceState.exams = parsed;
+                practiceState.loaded = true;
+              }
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('loadThptExamsBank warning:', err.message);
+      } finally {
+        practiceState.loading = false;
+        if (appState.activeTab === 'practice') renderView();
+      }
+    }
+
+    function stopThptTimer() {
+      if (practiceState.timerId) {
+        clearInterval(practiceState.timerId);
+        practiceState.timerId = null;
+      }
+    }
+
+    function startThptTimer() {
+      stopThptTimer();
+      practiceState.timerId = setInterval(() => {
+        if (appState.activeTab !== 'practice' || !practiceState.activeExamId || practiceState.submitted) {
+          stopThptTimer();
+          return;
+        }
+        practiceState.remainSec = Math.max(0, practiceState.remainSec - 1);
+        const el = document.getElementById('thpt-timer-display');
+        if (el) {
+          const m = Math.floor(practiceState.remainSec / 60);
+          const s = practiceState.remainSec % 60;
+          el.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+          if (practiceState.remainSec <= 300) el.classList.add('text-blushDeep', 'animate-pulse');
+        }
+        if (practiceState.remainSec <= 0) {
+          showToast('⏰ Hết 50 phút làm bài! Hệ thống tự động chấm điểm.', 'info');
+          window.submitThptExam(true);
+        }
+      }, 1000);
+    }
+
+    function getAllQuestionsOfThptExam(ex) {
+      if (!ex || !Array.isArray(ex.sections)) return [];
+      return ex.sections.flatMap(sec => sec.questions || []);
+    }
+
+    function formatThptPassageHtml(text) {
+      if (!text) return '';
+      return escapeHtml(text)
+        .replace(/\((\d+)\)\s*_{3,}/g, '<span class="inline-block px-2 py-0.5 mx-0.5 rounded-lg bg-lavender/40 text-lavenderDeep font-extrabold text-xs">($1) ______</span>')
+        .replace(/(\[[I|V]+\]|\([I|V]+\))/g, '<span class="inline-block px-1.5 py-0.5 mx-0.5 rounded bg-butter/85 text-butterDeep font-extrabold text-xs">$1</span>')
+        .replace(/\n\n/g, '</p><p class="mt-3">')
+        .replace(/\n/g, '<br/>');
+    }
+
+    function renderPracticeHubView() {
+      if (!practiceState.loaded && !practiceState.loading) {
+        setTimeout(() => loadThptExamsBank(), 30);
+      }
+
+      if (practiceState.activeExamId) {
+        const activeExam = practiceState.exams.find(x => x.id === practiceState.activeExamId);
+        if (activeExam) return renderThptExamRoom(activeExam);
+        practiceState.activeExamId = null;
+      }
+      stopThptTimer();
+
+      const scoresMap = (appState.progress && appState.progress.thptScores) || {};
+      const groups = ['all', ...Array.from(new Set(practiceState.exams.map(e => e.group).filter(Boolean)))];
+      const q = (practiceState.searchQuery || '').trim().toLowerCase();
+      const filteredExams = practiceState.exams.filter(ex => {
+        const matchGroup = practiceState.groupFilter === 'all' || ex.group === practiceState.groupFilter;
+        const matchQ = !q || (ex.title || '').toLowerCase().includes(q) || (ex.group || '').toLowerCase().includes(q);
+        return matchGroup && matchQ;
+      });
+
+      const doneCount = practiceState.exams.filter(ex => !!scoresMap[ex.id]).length;
+
+      return `
+        <div class="space-y-6">
+          <div class="rounded-[2rem] bg-gradient-to-r from-blush/60 via-lavender/55 to-skyPastel/65 border-2 border-white shadow-soft p-5 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <span class="inline-block px-3 py-1 rounded-full bg-white/85 text-blushDeep font-extrabold text-xs mb-2">🎯 Trung tâm Luyện Đề Cri & Ge</span>
+              <h1 class="font-display text-2xl sm:text-3xl font-bold text-ink">Luyện Đề Thực Chiến — Thi Đại Học & IELTS</h1>
+              <p class="text-xs sm:text-sm text-inkLight mt-1">Kho đề thi thử chuẩn cấu trúc mới 40 câu / 50 phút, tự chấm thang điểm 10, xem giải thích chi tiết và tự động lưu câu sai vào Sổ tay.</p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <div class="px-4 py-2.5 rounded-2xl bg-white/90 border border-lavender text-center">
+                <div class="text-[10px] font-extrabold text-inkLight uppercase">Đã hoàn thành</div>
+                <div class="font-display text-lg font-bold text-lavenderDeep">${doneCount} / ${practiceState.exams.length} đề</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border-2 border-creamSoft shadow-sm">
+            <button onclick="setPracticeCategory('thpt')" class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-2 ${practiceState.category === 'thpt' ? 'bg-gradient-to-r from-blushDeep to-lavenderDeep text-white shadow-sm' : 'text-inkLight hover:bg-creamSoft'}">
+              <span>🎓 Luyện thi Đại học (THPT QG)</span>
+              <span class="px-2 py-0.5 rounded-full text-[10px] ${practiceState.category === 'thpt' ? 'bg-white/25 text-white' : 'bg-creamSoft text-inkLight'}">${practiceState.exams.length} đề</span>
+            </button>
+            <button onclick="navigateTo('ielts')" class="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-extrabold flex items-center gap-2 text-inkLight hover:bg-creamSoft hover:text-ink">
+              <span>📖 Luyện đề IELTS Reading</span>
+              <span class="px-2 py-0.5 rounded-full text-[10px] bg-skyPastel/60 text-skyDeep">${(appState.ieltsTests || []).length} đề →</span>
+            </button>
+          </div>
+
+          ${practiceState.loading ? `
+            <div class="bg-white rounded-3xl border-2 border-creamSoft p-12 text-center space-y-2">
+              <div class="text-3xl animate-bounce">📚</div>
+              <div class="font-display font-bold text-base text-ink">Đang tải bộ đề Luyện thi Đại học...</div>
+            </div>
+          ` : practiceState.exams.length === 0 ? `
+            <div class="bg-white rounded-3xl border-2 border-blush/50 p-10 text-center space-y-2.5">
+              <div class="text-3xl">📂</div>
+              <div class="font-display font-bold text-base text-ink">Chưa nạp được tệp thpt_exams_bank.zip</div>
+              <p class="text-xs text-inkLight">Hãy đảm bảo tệp <code>thpt_exams_bank.zip</code> đã được tải lên cùng cấp với <code>index.html</code> trên GitHub nhé.</p>
+              <button onclick="retryLoadThptBank()" class="px-4 py-2 rounded-xl bg-lavenderDeep text-white font-bold text-xs">🔄 Thử tải lại</button>
+            </div>
+          ` : `
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="flex flex-wrap gap-1.5">
+                ${groups.map(g => `
+                  <button onclick="setThptGroupFilter('${escapeJsInAttr(g)}')" class="px-3.5 py-2 rounded-xl text-xs font-extrabold ${practiceState.groupFilter === g ? 'bg-lavenderDeep text-white shadow-sm' : 'bg-white border-2 border-creamSoft text-inkLight hover:border-lavender'}">
+                    ${g === 'all' ? `Tất cả (${practiceState.exams.length})` : escapeHtml(g)}
+                  </button>
+                `).join('')}
+              </div>
+              <div class="relative sm:w-64">
+                <i class="fa-solid fa-magnifying-glass absolute left-3 top-2.5 text-inkLight text-xs"></i>
+                <input id="thpt-search-input" type="text" value="${escapeHtml(practiceState.searchQuery)}" oninput="setThptSearchQuery(this.value)" placeholder="Tìm tên đề hoặc Sở GD..." class="w-full pl-8 pr-3 py-2 rounded-xl border-2 border-lavender/50 focus:border-lavenderDeep focus:outline-none text-xs font-semibold bg-white" />
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              ${filteredExams.map(ex => {
+                const sc = scoresMap[ex.id];
+                const point10 = sc ? ((sc.score / Math.max(1, sc.total)) * 10).toFixed(2) : null;
+                const isSchool = (ex.group || '').includes('Trường');
+                return `
+                  <div class="bg-white rounded-3xl border-2 ${sc ? 'border-mint/75' : 'border-creamSoft'} hover:border-lavenderDeep shadow-card p-5 flex flex-col justify-between gap-4 transition">
+                    <div class="space-y-2">
+                      <div class="flex items-center justify-between gap-2">
+                        <span class="px-2.5 py-0.5 rounded-lg text-[10px] font-extrabold ${isSchool ? 'bg-blush/45 text-blushDeep' : 'bg-skyPastel/65 text-skyDeep'}">${escapeHtml(ex.group || 'THPT QG')}</span>
+                        <span class="text-[11px] font-bold text-inkLight">⏱️ ${ex.durationMin || 50} phút • 40 câu</span>
+                      </div>
+                      <h3 class="font-display font-bold text-base sm:text-lg text-ink leading-snug">${escapeHtml(ex.title)}</h3>
+                      <p class="text-xs text-inkLight">${escapeHtml(ex.subtitle || 'Chuẩn cấu trúc TN THPT 2025–2026')}</p>
+                      ${sc ? `
+                        <div class="p-2.5 rounded-2xl bg-mint/25 border border-mintDeep/40 flex items-center justify-between text-xs font-extrabold">
+                          <span class="text-mintDeep">🏆 Điểm cao nhất: ${point10} / 10</span>
+                          <span class="text-inkLight">(${sc.score}/${sc.total} câu)</span>
+                        </div>
+                      ` : ''}
+                    </div>
+                    <button data-sparkle="1" onclick="startThptExam('${escapeJsInAttr(ex.id)}')" class="w-full py-2.5 rounded-2xl ${sc ? 'bg-gradient-to-r from-mintDeep to-skyDeep' : 'bg-gradient-to-r from-blushDeep to-lavenderDeep'} text-white font-bold text-xs sm:text-sm shadow-sm">
+                      ${sc ? '🔄 Làm lại đề này →' : '📝 Bắt đầu làm đề (50 phút) →'}
+                    </button>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          `}
+        </div>
+      `;
+    }
+
+    function renderThptExamRoom(ex) {
+      const allQs = getAllQuestionsOfThptExam(ex);
+      const ans = practiceState.answers || {};
+      const submitted = !!practiceState.submitted;
+      const revFilter = practiceState.reviewFilter || 'all';
+      const answeredCnt = allQs.filter(item => ans[item.num] !== undefined).length;
+      let correctCnt = 0;
+      if (submitted) {
+        allQs.forEach(item => { if (ans[item.num] === item.answer) correctCnt++; });
+      }
+      const score10 = ((correctCnt / Math.max(1, allQs.length)) * 10).toFixed(2);
+      const mm = Math.floor(practiceState.remainSec / 60);
+      const ss = practiceState.remainSec % 60;
+
+      return `
+        <div class="space-y-5">
+          <div class="sticky top-2 z-20 bg-white/95 backdrop-blur rounded-3xl border-2 border-lavender/70 shadow-soft p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <button onclick="exitThptExamRoom()" class="px-3 py-2 rounded-xl bg-creamSoft hover:bg-lavender/35 text-ink font-bold text-xs shrink-0">← Thoát</button>
+              <div class="min-w-0">
+                <div class="text-[10px] font-extrabold text-blushDeep uppercase">${escapeHtml(ex.group || 'Luyện thi Đại học')}</div>
+                <div class="font-display font-bold text-sm sm:text-base text-ink truncate">${escapeHtml(ex.title)}</div>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 text-xs font-extrabold">
+              <span class="px-3 py-1.5 rounded-xl bg-creamSoft text-ink">Đã chọn: ${answeredCnt}/${allQs.length}</span>
+              ${!submitted ? `
+                <span class="px-3 py-1.5 rounded-xl bg-lavender/35 text-lavenderDeep font-mono text-sm">⏱️ <span id="thpt-timer-display">${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}</span></span>
+                <button data-sparkle="1" onclick="submitThptExam(false)" class="px-4 py-2 rounded-xl bg-gradient-to-r from-blushDeep to-lavenderDeep text-white font-bold text-xs shadow-sm">✅ Nộp bài</button>
+              ` : `
+                <span class="px-3.5 py-1.5 rounded-xl bg-mint/55 text-mintDeep text-sm">🏆 ${score10} điểm (${correctCnt}/${allQs.length})</span>
+                <button onclick="startThptExam('${escapeJsInAttr(ex.id)}')" class="px-3.5 py-2 rounded-xl bg-butter/85 text-butterDeep font-bold text-xs">🔄 Làm lại</button>
+              `}
+            </div>
+          </div>
+
+          ${submitted ? `
+            <div class="bg-white rounded-3xl border-2 border-mint/70 shadow-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div class="font-display text-lg font-bold text-ink">🎉 Kết quả làm đề: <span class="text-mintDeep">${score10} / 10 điểm</span> (${correctCnt}/${allQs.length} câu đúng)</div>
+                <p class="text-xs text-inkLight mt-0.5">Các câu làm sai đã được tự động lưu vào <strong>Sổ tay lỗi sai</strong> để bạn ôn lại.</p>
+              </div>
+              <div class="flex gap-1.5 shrink-0">
+                <button onclick="setThptReviewFilter('all')" class="px-3 py-1.5 rounded-xl text-xs font-extrabold ${revFilter === 'all' ? 'bg-lavenderDeep text-white' : 'bg-creamSoft text-inkLight'}">Tất cả (40)</button>
+                <button onclick="setThptReviewFilter('wrong')" class="px-3 py-1.5 rounded-xl text-xs font-extrabold ${revFilter === 'wrong' ? 'bg-blushDeep text-white' : 'bg-creamSoft text-inkLight'}">Chỉ câu sai (${allQs.length - correctCnt})</button>
+              </div>
+            </div>
+          ` : ''}
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            <div class="lg:col-span-8 space-y-5">
+              ${(ex.sections || []).map((sec, si) => {
+                const secQs = (sec.questions || []).filter(item => {
+                  if (!submitted || revFilter === 'all') return true;
+                  return ans[item.num] !== item.answer;
+                });
+                if (secQs.length === 0) return '';
+                return `
+                  <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 sm:p-6 space-y-4">
+                    <div class="text-xs font-extrabold text-lavenderDeep bg-lavender/20 px-3.5 py-2 rounded-2xl leading-relaxed">
+                      📌 Phần ${si + 1}: ${escapeHtml(sec.instruction || '')}
+                    </div>
+
+                    ${sec.passage ? `
+                      <div class="p-4 sm:p-5 rounded-2xl bg-cream/75 border-2 border-creamSoft space-y-2">
+                        ${sec.passageTitle ? `<div class="font-display font-bold text-base sm:text-lg text-ink text-center pb-1 border-b border-lavender/35">${escapeHtml(sec.passageTitle)}</div>` : ''}
+                        <div class="text-xs sm:text-sm text-ink leading-relaxed"><p>${formatThptPassageHtml(sec.passage)}</p></div>
+                      </div>
+                    ` : ''}
+
+                    <div class="space-y-4">
+                      ${secQs.map(item => {
+                        const ua = ans[item.num];
+                        const isOk = submitted && ua === item.answer;
+                        return `
+                          <div id="thpt-q-${item.num}" class="p-4 rounded-2xl border-2 ${submitted ? (isOk ? 'bg-mint/15 border-mintDeep/60' : 'bg-blush/15 border-blushDeep/60') : 'bg-cream/40 border-creamSoft'} space-y-3 scroll-mt-28">
+                            <div class="font-bold text-xs sm:text-sm text-ink whitespace-pre-line leading-relaxed">${escapeHtml(item.q)}</div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              ${(item.options || []).map((opt, oi) => {
+                                let cls = 'bg-white border-lavender/40 text-ink hover:border-lavenderDeep';
+                                if (submitted) {
+                                  if (oi === item.answer) cls = 'bg-mint/70 border-mintDeep font-extrabold text-ink';
+                                  else if (ua === oi && oi !== item.answer) cls = 'bg-blush/70 border-blushDeep text-ink';
+                                } else if (ua === oi) {
+                                  cls = 'bg-lavender/45 border-lavenderDeep text-lavenderDeep font-extrabold';
+                                }
+                                return `<button ${submitted ? 'disabled' : ''} onclick="pickThptOption(${item.num}, ${oi})" class="px-3.5 py-2.5 rounded-xl border-2 text-left text-xs sm:text-sm leading-snug ${cls}">${escapeHtml(opt)}</button>`;
+                              }).join('')}
+                            </div>
+                            ${submitted ? `<div class="text-xs text-inkLight bg-white/95 p-3 rounded-xl leading-relaxed"><strong>💡 Giải thích:</strong> ${escapeHtml(item.explain || '')}</div>` : ''}
+                          </div>
+                        `;
+                      }).join('')}
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+
+              ${!submitted ? `
+                <div class="flex justify-end pb-6">
+                  <button data-sparkle="1" onclick="submitThptExam(false)" class="px-7 py-3.5 rounded-2xl bg-gradient-to-r from-blushDeep to-lavenderDeep text-white font-bold text-sm shadow-card">
+                    ✅ Nộp bài & Chấm điểm (Thang 10)
+                  </button>
+                </div>
+              ` : ''}
+            </div>
+
+            <div class="lg:col-span-4 lg:sticky lg:top-24 bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 space-y-4">
+              <div class="flex items-center justify-between border-b-2 border-creamSoft pb-2.5">
+                <div class="font-display font-bold text-base text-ink">📋 Phiếu trả lời (1–40)</div>
+                <span class="text-xs font-extrabold text-lavenderDeep">${answeredCnt}/${allQs.length}</span>
+              </div>
+              <div class="grid grid-cols-5 gap-2">
+                ${allQs.map(item => {
+                  const ua = ans[item.num];
+                  const letters = ['A', 'B', 'C', 'D'];
+                  let cls = 'bg-cream/70 border-creamSoft text-inkLight hover:border-lavenderDeep';
+                  if (submitted) {
+                    cls = ua === item.answer
+                      ? 'bg-mint/70 border-mintDeep text-ink font-extrabold'
+                      : 'bg-blush/70 border-blushDeep text-ink font-extrabold';
+                  } else if (ua !== undefined) {
+                    cls = 'bg-lavender/50 border-lavenderDeep text-lavenderDeep font-extrabold';
+                  }
+                  return `<button onclick="scrollToThptQuestion(${item.num})" class="py-1.5 rounded-xl border-2 text-xs text-center ${cls}">${item.num}${ua !== undefined ? '.' + letters[ua] : ''}</button>`;
+                }).join('')}
+              </div>
+              <div class="text-[11px] text-inkLight leading-relaxed pt-1 border-t border-creamSoft">
+                💡 Bấm vào số câu bất kỳ để nhảy nhanh đến câu đó. Thang điểm chuẩn: <strong>0.25 điểm / câu đúng</strong>.
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    window.retryLoadThptBank = () => { practiceState.loaded = false; practiceState.loading = false; loadThptExamsBank(); };
+
+    window.openPracticeTab = () => {
+      if (typeof stopClassChatPolling === 'function') stopClassChatPolling();
+      appState.activeTab = 'practice';
+      if (typeof closeMobileDrawer === 'function') { try { closeMobileDrawer(); } catch (_) {} }
+      renderChrome();
+      renderView();
+      syncPracticeNavUI();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      if (!practiceState.loaded) loadThptExamsBank();
+    };
+
+    window.setPracticeCategory = (cat) => { practiceState.category = cat; renderView(); };
+    window.setThptGroupFilter = (g) => { practiceState.groupFilter = g; renderView(); };
+    window.setThptReviewFilter = (f) => { practiceState.reviewFilter = f; renderView(); };
+    window.setThptSearchQuery = (val) => {
+      practiceState.searchQuery = val;
+      renderView();
+      const inp = document.getElementById('thpt-search-input');
+      if (inp) { inp.focus(); try { inp.setSelectionRange(val.length, val.length); } catch (_) {} }
+    };
+
+    window.startThptExam = (examId) => {
+      const ex = practiceState.exams.find(x => x.id === examId);
+      if (!ex) return;
+      practiceState.activeExamId = examId;
+      practiceState.answers = {};
+      practiceState.submitted = false;
+      practiceState.reviewFilter = 'all';
+      practiceState.startedAt = Date.now();
+      practiceState.remainSec = (ex.durationMin || 50) * 60;
+      renderView();
+      startThptTimer();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      showToast(`Bắt đầu làm ${ex.title} — 50 phút! ⏱️`, 'info');
+    };
+
+    window.exitThptExamRoom = () => {
+      if (!practiceState.submitted && Object.keys(practiceState.answers).length > 0) {
+        if (!confirm('Bạn đang làm dở bài thi. Bạn có chắc muốn thoát ra danh sách đề?')) return;
+      }
+      stopThptTimer();
+      practiceState.activeExamId = null;
+      renderView();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    window.pickThptOption = (qNum, optIdx) => {
+      if (practiceState.submitted) return;
+      practiceState.answers[qNum] = optIdx;
+      const scrollY = window.scrollY;
+      renderView();
+      window.scrollTo(0, scrollY);
+    };
+
+    window.scrollToThptQuestion = (qNum) => {
+      const el = document.getElementById('thpt-q-' + qNum);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
+
+    window.submitThptExam = (auto = false) => {
+      const ex = practiceState.exams.find(x => x.id === practiceState.activeExamId);
+      if (!ex || practiceState.submitted) return;
+      const allQs = getAllQuestionsOfThptExam(ex);
+      const unanswered = allQs.filter(item => practiceState.answers[item.num] === undefined).length;
+      if (!auto && unanswered > 0) {
+        if (!confirm(`Bạn còn ${unanswered} câu chưa chọn đáp án. Bạn vẫn muốn nộp bài ngay?`)) return;
+      }
+      stopThptTimer();
+      practiceState.submitted = true;
+      let score = 0;
+      allQs.forEach(item => {
+        if (practiceState.answers[item.num] === item.answer) {
+          score++;
+        } else {
+          const rightText = (item.options || [])[item.answer] || '';
+          addMistakeToNotebook('Luyện thi ĐH', ex.title, `Câu ${item.num}: ${item.q.slice(0, 90)} → Đáp án: ${rightText}`, item.explain || '');
+        }
+      });
+
+      if (!appState.progress.thptScores) appState.progress.thptScores = {};
+      const prev = appState.progress.thptScores[ex.id];
+      if (!prev || score >= prev.score) {
+        appState.progress.thptScores[ex.id] = { score, total: allQs.length };
+      }
+      saveUserProgress();
+      const score10 = ((score / Math.max(1, allQs.length)) * 10).toFixed(2);
+      if (Number(score10) >= 8.0) triggerConfetti();
+      else playSound('correct');
+      showToast(`🎉 Hoàn thành! Bạn đạt ${score10}/10 điểm (${score}/${allQs.length} câu đúng).`, 'success');
+      renderView();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    const _origRenderViewBeforePractice = renderView;
+    renderView = function() {
+      if (appState.activeTab === 'practice') {
+        const main = document.getElementById('main-content');
+        if (main) main.innerHTML = renderPracticeHubView();
+        syncPracticeNavUI();
+        return;
+      }
+      stopThptTimer();
+      _origRenderViewBeforePractice();
+      syncPracticeNavUI();
+    };
+
+    let _practiceNavLock = false;
+    function syncPracticeNavUI() {
+      if (_practiceNavLock) return;
+      _practiceNavLock = true;
+      try {
+        const isPracticeActive = appState.activeTab === 'practice';
+        const anchorBtns = document.querySelectorAll('[onclick*="navigateTo(\'ielts\')"]');
+        anchorBtns.forEach(anchor => {
+          const parent = anchor.parentElement;
+          if (!parent) return;
+          if (!anchor.closest('header') && !anchor.closest('nav')) return;
+          let pBtn = parent.querySelector('[data-nav-practice="1"]');
+          if (!pBtn) {
+            pBtn = anchor.cloneNode(true);
+            pBtn.setAttribute('data-nav-practice', '1');
+            pBtn.setAttribute('onclick', 'openPracticeTab()');
+            const icon = pBtn.querySelector('i');
+            if (icon) icon.className = 'fa-solid fa-graduation-cap';
+            const walker = document.createTreeWalker(pBtn, NodeFilter.SHOW_TEXT, null);
+            let node;
+            let replaced = false;
+            while ((node = walker.nextNode())) {
+              if (node.nodeValue && node.nodeValue.trim()) {
+                node.nodeValue = ' Luyện đề';
+                replaced = true;
+                break;
+              }
+            }
+            if (!replaced) {
+              const span = pBtn.querySelector('span');
+              if (span) span.textContent = 'Luyện đề';
+            }
+            parent.insertBefore(pBtn, anchor.nextSibling);
+          }
+          if (isPracticeActive) {
+            pBtn.classList.add('bg-lavender/55', 'text-lavenderDeep', 'shadow-sm');
+            pBtn.classList.remove('text-inkLight');
+          } else {
+            pBtn.classList.remove('bg-lavender/55', 'text-lavenderDeep', 'shadow-sm');
+          }
+        });
+      } finally {
+        _practiceNavLock = false;
+      }
+    }
+
+    (function initPracticeHubModule() {
+      if (window.__practiceHubBooted) return;
+      window.__practiceHubBooted = true;
+      const boot = () => {
+        loadThptExamsBank();
+        const shell = document.getElementById('app-shell');
+        if (shell) {
+          const obs = new MutationObserver(() => syncPracticeNavUI());
+          obs.observe(shell, { childList: true, subtree: true });
+          syncPracticeNavUI();
+        }
+      };
+      if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+      else boot();
+    })();
   </script>
 </body>
 </html>
