@@ -10101,6 +10101,103 @@
       showToast(`Đã phát đề "${newExam.title}" (${combinedQuestions.length} câu từ ${blueprint.length} nguồn) cho lớp ${clsCode}! 🚀`, 'success');
       window.setExamCenterMode('monitor', newExam.id);
     };
+    // =========================================================================
+    // 20. HIDE PUBLIC CLASS DIRECTORY — JOIN BY SECRET CLASS CODE ONLY
+    // =========================================================================
+    renderClassesView = function() {
+      const u = appState.currentUser;
+      if (!u) return '';
+      if (appState.ui.activeClassRoomCode) {
+        const activeCls = appState.classes.find(c => c.code === appState.ui.activeClassRoomCode);
+        if (activeCls && (u.isSuperAdmin || u.role === 'teacher' || (activeCls.members || []).some(m => m.uid === u.uid))) {
+          return renderClassGroupRoom(activeCls);
+        }
+        appState.ui.activeClassRoomCode = null;
+      }
+      stopClassChatPolling();
+
+      const isTeacherOrAdmin = u.isSuperAdmin || u.role === 'teacher';
+      const myJoined = appState.classes.filter(c => isTeacherOrAdmin ? true : (c.members || []).some(m => m.uid === u.uid));
+      const myPending = isTeacherOrAdmin ? [] : appState.classes.filter(c => (c.pendingRequests || []).some(r => r.uid === u.uid));
+
+      return `
+        <div class="space-y-6">
+          <div class="rounded-[2rem] bg-gradient-to-r from-skyPastel/65 via-lavender/55 to-mint/60 border-2 border-white shadow-soft p-5 sm:p-7 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <span class="inline-block px-3 py-1 rounded-full bg-white/85 text-lavenderDeep font-extrabold text-xs mb-2">🔒 Lớp học riêng tư Cri and Ge</span>
+              <h1 class="font-display text-2xl sm:text-3xl font-bold text-ink">Nhập Mã Lớp & Nhóm Chat Lớp Học</h1>
+              <p class="text-xs sm:text-sm text-inkLight mt-1">Danh sách lớp được giữ riêng tư. Hãy nhập chính xác mã lớp do giáo viên cung cấp để gửi yêu cầu tham gia và chờ phê duyệt.</p>
+            </div>
+            <button onclick="refreshClassesList()" class="px-4 py-2.5 rounded-2xl bg-white text-skyDeep font-extrabold text-xs shadow-sm hover:shadow self-start md:self-auto shrink-0">
+              <i class="fa-solid fa-arrows-rotate mr-1"></i> Cập nhật trạng thái
+            </button>
+          </div>
+
+          ${!isTeacherOrAdmin ? `
+            <form onsubmit="handleJoinClassByCode(event)" class="bg-white rounded-3xl border-2 border-lavender/65 shadow-card p-5 sm:p-6 flex flex-col sm:flex-row sm:items-end gap-3">
+              <div class="flex-1">
+                <label class="block text-xs font-extrabold text-lavenderDeep mb-1.5"><i class="fa-solid fa-key mr-1"></i> Nhập mã lớp học do Giáo viên cung cấp</label>
+                <input id="join-class-code-input" type="text" required autocomplete="off" placeholder="Nhập chính xác mã lớp (VD: CG8A2F)..." class="w-full px-4 py-3 rounded-2xl border-2 border-lavender/60 focus:border-lavenderDeep focus:outline-none bg-cream/60 text-sm font-mono font-bold uppercase" />
+              </div>
+              <button data-sparkle="1" type="submit" class="px-6 py-3 rounded-2xl bg-gradient-to-r from-blushDeep to-lavenderDeep text-white font-bold text-xs sm:text-sm shadow-sm shrink-0">
+                📩 Gửi yêu cầu vào lớp
+              </button>
+            </form>
+          ` : ''}
+
+          <div class="space-y-3">
+            <h2 class="font-display text-lg sm:text-xl font-bold text-ink">
+              ${isTeacherOrAdmin ? `💬 Nhóm lớp đang quản lý (${myJoined.length})` : `✅ Nhóm lớp bạn đã tham gia (${myJoined.length})`}
+            </h2>
+            ${myJoined.length === 0
+              ? `<div class="bg-white rounded-3xl border-2 border-creamSoft p-7 text-center space-y-1.5">
+                   <div class="text-3xl">🔒</div>
+                   <div class="font-display font-bold text-base text-ink">Bạn chưa tham gia nhóm lớp nào</div>
+                   <p class="text-xs text-inkLight">Liên hệ giáo viên để nhận <strong>mã lớp</strong>, nhập vào ô phía trên và chờ giáo viên duyệt để vào lớp nhé!</p>
+                 </div>`
+              : `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">${myJoined.map(c => {
+                  const tInfo = getClassTeacherInfo(c);
+                  return `
+                    <div class="bg-white rounded-3xl border-2 border-mint/70 shadow-card p-5 flex flex-col justify-between gap-4 hover:border-mintDeep transition">
+                      <div class="space-y-2">
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="px-2.5 py-0.5 rounded-lg bg-lavender/45 text-lavenderDeep font-mono text-xs font-extrabold">${escapeHtml(c.code)}</span>
+                          <span class="px-2.5 py-0.5 rounded-full bg-mint/55 text-mintDeep text-[11px] font-extrabold">👥 ${(c.members || []).length} bạn • 💬 ${(c.messages || []).length}</span>
+                        </div>
+                        <h3 class="font-display font-bold text-lg text-ink leading-snug">${escapeHtml(c.name)}</h3>
+                        <div class="text-xs text-inkLight space-y-0.5">
+                          <div>👩‍🏫 GV: <strong class="text-ink">${escapeHtml(tInfo.name)}</strong></div>
+                          ${c.schedule ? `<div>🗓️ ${escapeHtml(c.schedule)}</div>` : ''}
+                        </div>
+                      </div>
+                      <button data-sparkle="1" onclick="openClassGroupRoom('${escapeJsInAttr(c.code)}')" class="w-full py-2.5 rounded-2xl bg-gradient-to-r from-mintDeep to-skyDeep text-white font-bold text-xs shadow-sm">
+                        💬 Vào nhóm lớp & Chat →
+                      </button>
+                    </div>
+                  `;
+                }).join('')}</div>`
+            }
+          </div>
+
+          ${myPending.length > 0 ? `
+            <div class="bg-butter/35 rounded-3xl border-2 border-butter p-5 space-y-3">
+              <h3 class="font-display font-bold text-base text-butterDeep">⏳ Yêu cầu xin vào lớp đang chờ Giáo viên duyệt (${myPending.length})</h3>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                ${myPending.map(c => `
+                  <div class="bg-white rounded-2xl p-3.5 border border-butter flex items-center justify-between gap-2">
+                    <div>
+                      <div class="font-bold text-sm text-ink">${escapeHtml(c.name)} <span class="font-mono text-xs text-lavenderDeep">(${escapeHtml(c.code)})</span></div>
+                      <div class="text-[11px] text-inkLight">GV: ${escapeHtml(getClassTeacherInfo(c).name)} • Đang chờ phê duyệt</div>
+                    </div>
+                    <button onclick="cancelJoinRequest('${escapeJsInAttr(c.code)}')" class="px-3 py-1.5 rounded-xl bg-blush/45 text-blushDeep font-bold text-xs shrink-0">Hủy yêu cầu</button>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      `;
+    };
   </script>
 </body>
 </html>
