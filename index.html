@@ -12125,6 +12125,64 @@ function createSidebarNavButton(templateBtn, subKey, iconClass, labelText, oncli
       window.setInspectTopicFilter = (topic) => { inspectState.topicFilter = topic; renderExamOverlay(); };
       window.setClassAnalyticsTopicFilter = (topic) => { inspectState.classTopicFilter = topic; renderExamOverlay(); };
       window.toggle
+      window.toggleShowAllClassMissed = () => { inspectState.showAllMissed = !inspectState.showAllMissed; renderExamOverlay(); };
+
+      window.setInspectSearchQuery = (val) => {
+        inspectState.searchQuery = val;
+        renderExamOverlay();
+        const inp = document.getElementById('inspect-q-search');
+        if (inp) { inp.focus(); try { inp.setSelectionRange(val.length, val.length); } catch (_) {} }
+      };
+
+      window.jumpToInspectQuestion = (idx) => {
+        let target = document.getElementById('inspect-q-' + idx);
+        if (!target) {
+          inspectState.statusFilter = 'all'; inspectState.topicFilter = 'all'; inspectState.searchQuery = '';
+          renderExamOverlay();
+          target = document.getElementById('inspect-q-' + idx);
+        }
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      };
+
+      window.copyStudentWeaknessReport = async (examId, subId) => {
+        const ex = (examCenterState.exams || []).find(x => x.id === examId);
+        const sub = (examCenterState.submissions || []).find(s => s.id === subId);
+        if (!ex || !sub) return;
+        const { topicRows, correctCnt, wrongCnt } = computeStudentBreakdown(ex, sub);
+        const total = (ex.questions || []).length;
+        const lines = [
+          `📝 NHẬN XÉT BÀI TEST: ${ex.title}`,
+          `👤 Học viên: ${sub.studentName} — Điểm: ${correctCnt}/${total} (${Math.round((correctCnt / Math.max(1, total)) * 100)}%) | Sai: ${wrongCnt} câu`,
+          `🛡️ Rời trang: ${sub.leaveCount || 0} lần (${formatDurationSec(sub.totalAwaySec || 0)})`,
+          '',
+          '📊 Chi tiết theo chuyên đề (từ yếu nhất):',
+          ...topicRows.map(r => `- ${r.topic}: Đúng ${r.correct}/${r.total} (Sai ${r.wrong} — ${r.wrongRate}%)`)
+        ];
+        try { await navigator.clipboard.writeText(lines.join('\n')); showToast('Đã copy nhận xét chi tiết bài làm! 📋', 'success'); }
+        catch (_) { showToast('Không thể copy tự động trên trình duyệt này.', 'warn'); }
+      };
+
+      window.copyClassWeaknessReport = async (examId) => {
+        const ex = (examCenterState.exams || []).find(x => x.id === examId);
+        if (!ex) return;
+        const subs = (examCenterState.submissions || []).filter(s => s.examId === ex.id);
+        const { submittedSubs, topicRows, missedQuestions } = computeClassAnalytics(ex, subs);
+        const lines = [
+          `📊 BÁO CÁO LỖI SAI LỚP ${ex.classCode} — ${ex.title}`,
+          `👥 Đã nộp: ${submittedSubs.length} bài | Tổng số câu: ${(ex.questions || []).length}`,
+          '',
+          '📌 Tỷ lệ sai theo phần Ngữ pháp / Thì / Chủ đề:',
+          ...topicRows.map(r => `- ${r.topic} (${r.qCount} câu): Sai ${r.wrongAttempts}/${r.totalAttempts} lượt (${r.wrongRate}%)`),
+          '',
+          '🔥 Top câu sai nhiều nhất:',
+          ...missedQuestions.slice(0, 8).map(m => `- Câu ${m.idx + 1} [${m.topic}] (${m.wrongCnt}/${m.totalSubs} HS sai): ${String(m.q.q || '').slice(0, 80)}`)
+        ];
+        try { await navigator.clipboard.writeText(lines.join('\n')); showToast('Đã copy báo cáo tổng hợp cả lớp! 📋', 'success'); }
+        catch (_) { showToast('Không thể copy tự động trên trình duyệt này.', 'warn'); }
+      };
+
+      if (examCenterState.open && examCenterState.mode === 'monitor') renderExamOverlay();
+    })();
   </script>
 </body>
 </html>
