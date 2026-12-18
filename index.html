@@ -11619,6 +11619,512 @@ function createSidebarNavButton(templateBtn, subKey, iconClass, labelText, oncli
       setTimeout(syncPracticeNavUI, 350);
       if (appState.activeTab === 'practice') renderView();
     })();
+    // =========================================================================
+    // 25. KIỂM TRA BÀI LÀM HỌC SINH & TÓM TẮT LỖI SAI THEO THÌ / NGỮ PHÁP / CHỦ ĐỀ
+    // =========================================================================
+    (function setupTeacherGradingAndAnalytics() {
+      const inspectState = {
+        subId: null,
+        statusFilter: 'all',
+        topicFilter: 'all',
+        searchQuery: '',
+        classTopicFilter: 'all',
+        showAllMissed: false
+      };
+
+      const normAns = (v) => String(v ?? '').trim().toLowerCase().replace(/\s+/g, ' ').replace(/’/g, "'");
+      const isAnsBlank = (v) => v === undefined || v === null || String(v).trim() === '';
+
+      function checkExamAnsCorrect(q, userAns) {
+        if (isAnsBlank(userAns) || !q) return false;
+        if (q.type === 'fill') {
+          const u = normAns(userAns);
+          const accepted = Array.isArray(q.accept) ? q.accept : [q.answer];
+          return accepted.some(a => normAns(a) === u);
+        }
+        return Number(userAns) === Number(q.answer);
+      }
+
+      function formatAnsText(q, val) {
+        if (isAnsBlank(val)) return 'Chưa trả lời';
+        if (q && q.type === 'fill') return String(val);
+        const idx = Number(val);
+        if (q && Array.isArray(q.options) && q.options[idx] !== undefined) {
+          const letters = ['A', 'B', 'C', 'D', 'E'];
+          const raw = String(q.options[idx]);
+          return new RegExp('^[A-E][.)]\\s', 'i').test(raw) ? raw : `${letters[idx] || ''}. ${raw}`;
+        }
+        return String(val);
+      }
+
+      function getTypeBadge(t) {
+        const m = {
+          mcq: { label: 'Trắc nghiệm', cls: 'bg-lavender/40 text-lavenderDeep' },
+          fill: { label: 'Điền từ', cls: 'bg-skyPastel/65 text-skyDeep' },
+          error: { label: 'Tìm lỗi sai', cls: 'bg-blush/50 text-blushDeep' },
+          rewrite: { label: 'Viết lại câu', cls: 'bg-mint/60 text-mintDeep' }
+        };
+        return m[t || 'mcq'] || m.mcq;
+      }
+
+      function getRateBadge(rate) {
+        if (rate >= 50) return { label: 'Yếu • Cần ôn kỹ', cls: 'bg-blushDeep text-white', bar: 'bg-blushDeep' };
+        if (rate >= 25) return { label: 'Cần củng cố', cls: 'bg-butter/90 text-butterDeep', bar: 'bg-butterDeep' };
+        if (rate > 0) return { label: 'Khá ổn', cls: 'bg-skyPastel/75 text-skyDeep', bar: 'bg-skyDeep' };
+        return { label: 'Vững 100%', cls: 'bg-mint/70 text-mintDeep', bar: 'bg-mintDeep' };
+      }
+
+      let _lookupCache = null, _lookupSig = -1;
+      function getTopicLookupMap() {
+        const sig = (appState.basicLessons || []).reduce((s, l) => s + ((l.quiz || []).length), 0)
+          + (appState.collocationTopics || []).length;
+        if (_lookupCache && _lookupSig === sig) return _lookupCache;
+        const map = new Map();
+        (appState.basicLessons || []).forEach(l => {
+          (l.quiz || []).forEach(item => { if (item && item.q) map.set(normAns(item.q), `🌱 ${l.title}`); });
+        });
+        (appState.collocationTopics || []).forEach(t => {
+          (t.quiz || []).forEach(item => { if (item && item.q) map.set(normAns(item.q), `✨ ${t.title}`); });
+        });
+        _lookupCache = map;
+        _lookupSig = sig;
+        return map;
+      }
+
+      function resolveQuestionTopic(q) {
+        if (!q) return '📌 Khác';
+        if (q.sourceTag && String(q.sourceTag).trim()) return String(q.sourceTag).trim();
+        const qText = String(q.q || '');
+        const found = getTopicLookupMap().get(normAns(qText));
+        if (found) return found;
+
+        const bm = qText.match(/^\[(?:Collocation|Điền Collocation|Từ vựng)\s*[—\-]\s*([^\]]+)\]/i);
+        if (bm) return `${/^\[Từ vựng/i.test(qText) ? '🗂️' : '✨'} ${bm[1].trim()}`;
+
+        const exp = normAns(q.explain || '');
+        const rules = [
+          ['🌱 Thì Hiện Tại Hoàn Thành Tiếp Diễn', /hiện tại hoàn thành tiếp diễn|present perfect continuous/],
+          ['🌱 Thì Hiện Tại Hoàn Thành', /hiện tại hoàn thành|present perfect/],
+          ['🌱 Thì Hiện Tại Tiếp Diễn', /hiện tại tiếp diễn|present continuous/],
+          ['🌱 Thì Hiện Tại Đơn', /hiện tại đơn|present simple/],
+          ['🌱 Thì Quá Khứ Hoàn Thành', /quá khứ hoàn thành|past perfect/],
+          ['🌱 Thì Quá Khứ Tiếp Diễn', /quá khứ tiếp diễn|past continuous/],
+          ['🌱 Thì Quá Khứ Đơn', /quá khứ đơn|past simple/],
+          ['🌱 Thì Tương Lai', /tương lai|future/],
+          ['🌱 Câu Bị Động (Passive)', /bị động|passive/],
+          ['🌱 Câu Điều Kiện (If)', /điều kiện|conditional/],
+          ['🌱 Mệnh Đề Quan Hệ', /mệnh đề quan hệ|relative/],
+          ['🌱 Câu Tường Thuật', /gián tiếp|tường thuật|reported/],
+          ['🌱 So Sánh (Comparisons)', /so sánh hơn|so sánh nhất|so sánh kép/],
+          ['🌱 Giới Từ / Cụm Động Từ', /giới từ|cụm động từ|phrasal verb/],
+          ['🌱 Mạo Từ & Lượng Từ', /mạo từ|lượng từ|đếm được/],
+          ['🌱 Hòa Hợp Chủ - Vị', /hòa hợp chủ|chủ ngữ số ít|chủ ngữ số nhiều/],
+          ['🌱 Động Từ Khuyết Thiếu', /khuyết thiếu|modal/],
+          ['🌱 V-ing & To-V', /v-ing|to v|gerund|infinitive/]
+        ];
+        for (const [label, rx] of rules) { if (rx.test(exp)) return label; }
+        return '✍️ Tự soạn / Tổng hợp';
+      }
+
+      function computeClassAnalytics(ex, subs) {
+        const submittedSubs = (subs || []).filter(s => s.status === 'submitted');
+        const qs = ex.questions || [];
+        const topicMap = new Map();
+        const qStats = [];
+
+        qs.forEach((q, idx) => {
+          const topic = resolveQuestionTopic(q);
+          if (!topicMap.has(topic)) topicMap.set(topic, { topic, qCount: 0, totalAttempts: 0, wrongAttempts: 0 });
+          const tObj = topicMap.get(topic);
+          tObj.qCount += 1;
+
+          const wrongStudents = [];
+          submittedSubs.forEach(s => {
+            const ua = (s.answers || {})[idx];
+            tObj.totalAttempts += 1;
+            if (!checkExamAnsCorrect(q, ua)) {
+              tObj.wrongAttempts += 1;
+              wrongStudents.push({ name: s.studentName || 'Học sinh', subId: s.id, picked: formatAnsText(q, ua) });
+            }
+          });
+          const totalSubs = submittedSubs.length;
+          qStats.push({
+            idx, q, topic, totalSubs,
+            wrongCnt: wrongStudents.length,
+            wrongRate: totalSubs > 0 ? Math.round((wrongStudents.length / totalSubs) * 100) : 0,
+            wrongStudents
+          });
+        });
+
+        const topicRows = Array.from(topicMap.values())
+          .map(t => ({ ...t, wrongRate: t.totalAttempts > 0 ? Math.round((t.wrongAttempts / t.totalAttempts) * 100) : 0 }))
+          .sort((a, b) => b.wrongRate - a.wrongRate || b.wrongAttempts - a.wrongAttempts);
+        const missedQuestions = qStats.filter(x => x.wrongCnt > 0).sort((a, b) => b.wrongCnt - a.wrongCnt || a.idx - b.idx);
+        return { submittedSubs, topicRows, missedQuestions };
+      }
+
+      function computeStudentBreakdown(ex, sub) {
+        const qs = ex.questions || [];
+        const ans = (sub && sub.answers) || {};
+        const map = new Map();
+        let correctCnt = 0, wrongCnt = 0, blankCnt = 0;
+
+        const items = qs.map((q, idx) => {
+          const topic = resolveQuestionTopic(q);
+          const ua = ans[idx];
+          const blank = isAnsBlank(ua);
+          const ok = checkExamAnsCorrect(q, ua);
+          if (ok) correctCnt++; else { wrongCnt++; if (blank) blankCnt++; }
+          if (!map.has(topic)) map.set(topic, { topic, total: 0, correct: 0, wrong: 0 });
+          const r = map.get(topic);
+          r.total++; if (ok) r.correct++; else r.wrong++;
+          return { idx, q, topic, ua, ok, blank };
+        });
+
+        const topicRows = Array.from(map.values())
+          .map(r => ({ ...r, wrongRate: r.total > 0 ? Math.round((r.wrong / r.total) * 100) : 0 }))
+          .sort((a, b) => b.wrongRate - a.wrongRate || b.wrong - a.wrong);
+        return { items, topicRows, correctCnt, wrongCnt, blankCnt };
+      }
+
+      function renderTeacherInspectSubmissionView() {
+        const ex = (examCenterState.exams || []).find(x => x.id === examCenterState.selectedExamId);
+        const allSubs = (examCenterState.submissions || []).filter(s => ex && s.examId === ex.id);
+        const sub = allSubs.find(s => s.id === inspectState.subId) || allSubs[0];
+        if (!ex || !sub) { examCenterState.mode = 'monitor'; return renderTeacherMonitorExamView(); }
+
+        const { items, topicRows, correctCnt, wrongCnt, blankCnt } = computeStudentBreakdown(ex, sub);
+        const total = items.length;
+        const pct = Math.round((correctCnt / Math.max(1, total)) * 100);
+        const score10 = ((correctCnt / Math.max(1, total)) * 10).toFixed(2);
+        const qSearch = normAns(inspectState.searchQuery);
+
+        const filtered = items.filter(it => {
+          if (inspectState.statusFilter === 'wrong' && it.ok) return false;
+          if (inspectState.statusFilter === 'correct' && !it.ok) return false;
+          if (inspectState.statusFilter === 'blank' && !it.blank) return false;
+          if (inspectState.topicFilter !== 'all' && it.topic !== inspectState.topicFilter) return false;
+          if (qSearch && !normAns(it.q.q).includes(qSearch) && !normAns(it.topic).includes(qSearch)) return false;
+          return true;
+        });
+        const weakTopics = topicRows.filter(t => t.wrong > 0).slice(0, 3);
+
+        return `
+          <div class="space-y-5">
+            <div class="bg-white rounded-3xl border-2 border-lavender/65 shadow-card p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div class="flex items-start gap-3">
+                <button onclick="setExamCenterMode('monitor', '${escapeJsInAttr(ex.id)}')" class="px-3.5 py-2 rounded-xl bg-creamSoft hover:bg-lavender/30 text-ink font-bold text-xs shrink-0">← Bảng giám sát</button>
+                <div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="px-2.5 py-0.5 rounded-lg bg-lavender/45 text-lavenderDeep font-mono text-xs font-extrabold">${escapeHtml(ex.classCode)}</span>
+                    <span class="text-xs font-bold text-inkLight">${escapeHtml(ex.title)}</span>
+                  </div>
+                  <h2 class="font-display text-xl sm:text-2xl font-bold text-ink mt-1">🔍 Chi tiết bài làm: ${escapeHtml(sub.studentName)}</h2>
+                  <div class="text-xs text-inkLight mt-0.5 flex flex-wrap gap-x-3 gap-y-1">
+                    <span>Điểm: <strong class="text-mintDeep text-sm">${correctCnt}/${total} (${pct}% • ${score10}/10)</strong></span>
+                    <span>• Sai: <strong class="text-blushDeep">${wrongCnt} câu</strong>${blankCnt ? ` (${blankCnt} bỏ trống)` : ''}</span>
+                    <span>• Rời trang: <strong class="${(sub.leaveCount || 0) > 0 ? 'text-blushDeep' : 'text-mintDeep'}">${sub.leaveCount || 0} lần (${formatDurationSec(sub.totalAwaySec || 0)})</strong></span>
+                  </div>
+                </div>
+              </div>
+              <div class="flex flex-wrap items-center gap-2 shrink-0">
+                ${allSubs.length > 1 ? `<select onchange="openStudentSubmissionInspector(this.value)" class="px-3 py-2 rounded-xl border-2 border-lavender/55 bg-cream/60 text-xs font-bold text-ink">${allSubs.map(s => `<option value="${escapeHtml(s.id)}" ${s.id === sub.id ? 'selected' : ''}>👤 ${escapeHtml(s.studentName)} (${s.status === 'submitted' ? `${s.score}/${s.total}` : 'Đang làm'})</option>`).join('')}</select>` : ''}
+                <button onclick="copyStudentWeaknessReport('${escapeJsInAttr(ex.id)}', '${escapeJsInAttr(sub.id)}')" class="px-3.5 py-2 rounded-xl bg-skyPastel/70 text-skyDeep font-extrabold text-xs">📋 Copy nhận xét</button>
+                <button onclick="closeProctoredExamCenter()" class="px-3.5 py-2 rounded-xl bg-ink text-white font-bold text-xs">✕ Đóng</button>
+              </div>
+            </div>
+
+            <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 space-y-3">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <h3 class="font-display font-bold text-base text-ink">📊 Tóm Tắt Đúng / Sai Theo Phần Thì, Ngữ Pháp & Chủ Đề</h3>
+                ${inspectState.topicFilter !== 'all' ? `<button onclick="setInspectTopicFilter('all')" class="px-3 py-1 rounded-xl bg-lavender/35 text-lavenderDeep font-extrabold text-xs">✕ Bỏ lọc chuyên đề</button>` : ''}
+              </div>
+              ${weakTopics.length > 0
+                ? `<div class="p-3 rounded-2xl bg-blush/15 border border-blushDeep/35 text-xs text-ink">🎯 <strong>Cần ôn lại:</strong> ${weakTopics.map(t => `<span class="inline-block px-2 py-0.5 m-0.5 rounded-lg bg-white border border-blushDeep/35 font-bold text-blushDeep">${escapeHtml(t.topic)} (sai ${t.wrong}/${t.total} — ${t.wrongRate}%)</span>`).join('')}</div>`
+                : `<div class="p-3 rounded-2xl bg-mint/25 border border-mintDeep/40 text-xs font-extrabold text-mintDeep">🎉 Học sinh làm đúng 100% ở tất cả các chuyên đề!</div>`}
+              <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse min-w-[580px]">
+                  <thead>
+                    <tr class="border-b-2 border-creamSoft text-[11px] uppercase text-inkLight">
+                      <th class="py-2 px-3">Phần Thì / Ngữ Pháp / Chủ Đề</th>
+                      <th class="py-2 px-3 text-center">Đúng</th>
+                      <th class="py-2 px-3 text-center">Sai</th>
+                      <th class="py-2 px-3">Tỷ lệ sai</th>
+                      <th class="py-2 px-3">Đánh giá</th>
+                      <th class="py-2 px-3 text-right">Lọc</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-creamSoft text-xs">
+                    ${topicRows.map(tr => {
+                      const b = getRateBadge(tr.wrongRate);
+                      const act = inspectState.topicFilter === tr.topic;
+                      return `<tr class="${act ? 'bg-lavender/20' : 'hover:bg-cream/55'}">
+                        <td class="py-2.5 px-3 font-bold text-ink">${escapeHtml(tr.topic)}</td>
+                        <td class="py-2.5 px-3 text-center font-extrabold text-mintDeep">${tr.correct}/${tr.total}</td>
+                        <td class="py-2.5 px-3 text-center font-extrabold ${tr.wrong > 0 ? 'text-blushDeep' : 'text-inkLight'}">${tr.wrong}</td>
+                        <td class="py-2.5 px-3 w-36"><div class="flex items-center gap-2"><div class="flex-1 h-2 rounded-full bg-creamSoft overflow-hidden"><div class="h-full ${b.bar}" style="width:${tr.wrongRate}%"></div></div><span class="font-extrabold text-[11px] w-8 text-right">${tr.wrongRate}%</span></div></td>
+                        <td class="py-2.5 px-3"><span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${b.cls}">${b.label}</span></td>
+                        <td class="py-2.5 px-3 text-right"><button onclick="setInspectTopicFilter('${escapeJsInAttr(act ? 'all' : tr.topic)}')" class="px-2.5 py-1 rounded-xl ${act ? 'bg-lavenderDeep text-white' : 'bg-lavender/35 text-lavenderDeep'} font-extrabold text-[11px]">${act ? 'Đang lọc ✓' : 'Xem câu'}</button></td>
+                      </tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 space-y-3.5">
+              <div class="flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+                <div class="flex flex-wrap gap-1.5">
+                  ${[
+                    { id: 'all', label: `Tất cả (${total})` },
+                    { id: 'wrong', label: `❌ Câu sai (${wrongCnt})` },
+                    { id: 'correct', label: `✅ Câu đúng (${correctCnt})` },
+                    { id: 'blank', label: `⬜ Bỏ trống (${blankCnt})` }
+                  ].map(f => `<button onclick="setInspectStatusFilter('${f.id}')" class="px-3 py-1.5 rounded-xl text-xs font-extrabold ${inspectState.statusFilter === f.id ? 'bg-lavenderDeep text-white' : 'bg-cream/80 text-inkLight'}">${f.label}</button>`).join('')}
+                </div>
+                <input id="inspect-q-search" type="text" value="${escapeHtml(inspectState.searchQuery)}" oninput="setInspectSearchQuery(this.value)" placeholder="Tìm nội dung câu hỏi..." class="px-3.5 py-1.5 rounded-xl border-2 border-lavender/50 text-xs font-semibold bg-cream/40 md:w-60" />
+              </div>
+              <div class="flex flex-wrap gap-1.5 pt-2 border-t border-creamSoft">
+                ${items.map(it => `<button onclick="jumpToInspectQuestion(${it.idx})" title="Câu ${it.idx + 1} (${escapeHtml(it.topic)})" class="w-8 h-8 rounded-lg border text-[11px] font-extrabold ${it.ok ? 'bg-mint/55 border-mintDeep/60 text-ink' : (it.blank ? 'bg-creamSoft border-inkLight/40 text-inkLight' : 'bg-blush/65 border-blushDeep text-blushDeep')}">${it.idx + 1}</button>`).join('')}
+              </div>
+            </div>
+
+            <div class="space-y-3.5 pb-8">
+              ${filtered.length === 0
+                ? '<div class="bg-white rounded-3xl border-2 border-creamSoft p-8 text-center text-xs font-bold text-inkLight">Không có câu hỏi nào khớp bộ lọc.</div>'
+                : filtered.map(({ idx, q, topic, ua, ok, blank }) => {
+                    const tb = getTypeBadge(q.type);
+                    const rightTxt = formatAnsText(q, q.answer);
+                    const userTxt = formatAnsText(q, ua);
+                    return `
+                      <div id="inspect-q-${idx}" class="bg-white rounded-3xl border-2 ${ok ? 'border-mint/70' : 'border-blushDeep/65'} shadow-card p-5 space-y-3 scroll-mt-6">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                          <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="px-2.5 py-0.5 rounded-lg text-[11px] font-extrabold ${ok ? 'bg-mint/65 text-mintDeep' : (blank ? 'bg-creamSoft text-inkLight' : 'bg-blushDeep text-white')}">${ok ? '✅ Đúng' : (blank ? '⬜ Chưa làm' : '❌ Sai')}</span>
+                            <span class="px-2.5 py-0.5 rounded-lg text-[10px] font-extrabold bg-butter/75 text-butterDeep">${escapeHtml(topic)}</span>
+                            <span class="px-2.5 py-0.5 rounded-lg text-[10px] font-extrabold ${tb.cls}">${tb.label}</span>
+                          </div>
+                          <span class="text-xs font-extrabold text-inkLight">Câu ${idx + 1}/${total}</span>
+                        </div>
+                        <div class="font-bold text-sm text-ink leading-relaxed whitespace-pre-line">${escapeHtml(q.q)}</div>
+                        ${q.type === 'fill' ? `
+                          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                            <div class="p-3 rounded-2xl border-2 ${ok ? 'bg-mint/20 border-mintDeep/50' : 'bg-blush/20 border-blushDeep/55'}"><div class="text-[10px] font-extrabold text-inkLight">Học sinh điền</div><div class="font-extrabold ${ok ? 'text-mintDeep' : 'text-blushDeep'}">${escapeHtml(userTxt)}</div></div>
+                            <div class="p-3 rounded-2xl border-2 bg-mint/20 border-mintDeep/50"><div class="text-[10px] font-extrabold text-inkLight">Đáp án đúng</div><div class="font-extrabold text-mintDeep">${escapeHtml(rightTxt)}</div></div>
+                          </div>
+                        ` : `
+                          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            ${(q.options || []).map((opt, oi) => {
+                              const isRight = Number(oi) === Number(q.answer);
+                              const isPick = !blank && Number(ua) === Number(oi);
+                              let cls = 'bg-cream/40 border-creamSoft text-inkLight', tag = '';
+                              if (isRight && isPick) { cls = 'bg-mint/65 border-mintDeep text-ink font-extrabold'; tag = '<span class="px-1.5 py-0.5 rounded bg-mintDeep text-white text-[10px] shrink-0">✅ HS chọn đúng</span>'; }
+                              else if (isRight) { cls = 'bg-mint/55 border-mintDeep text-ink font-extrabold'; tag = '<span class="px-1.5 py-0.5 rounded bg-mintDeep text-white text-[10px] shrink-0">✅ Đáp án đúng</span>'; }
+                              else if (isPick) { cls = 'bg-blush/65 border-blushDeep text-blushDeep font-extrabold'; tag = '<span class="px-1.5 py-0.5 rounded bg-blushDeep text-white text-[10px] shrink-0">❌ HS chọn</span>'; }
+                              return `<div class="px-3.5 py-2.5 rounded-xl border-2 text-xs sm:text-sm flex items-center justify-between gap-2 ${cls}"><span>${escapeHtml(opt)}</span>${tag}</div>`;
+                            }).join('')}
+                          </div>
+                        `}
+                        ${q.explain ? `<div class="text-xs text-inkLight bg-cream/70 p-3 rounded-2xl"><strong>💡 Giải thích:</strong> ${escapeHtml(q.explain)}</div>` : ''}
+                      </div>`;
+                  }).join('')}
+            </div>
+          </div>`;
+      }
+
+      renderTeacherMonitorExamView = function() {
+        const ex = (examCenterState.exams || []).find(x => x.id === examCenterState.selectedExamId);
+        if (!ex) return renderTeacherExamListView();
+        const cls = (appState.classes || []).find(c => c.code === ex.classCode);
+        const members = (cls && cls.members) || [];
+        const subs = (examCenterState.submissions || []).filter(s => s.examId === ex.id);
+        const subByUid = new Map(subs.map(s => [s.studentUid, s]));
+        const allRows = [];
+        subs.forEach(s => allRows.push({ uid: s.studentUid, name: s.studentName, email: s.studentEmail, sub: s }));
+        members.forEach(m => { if (!subByUid.has(m.uid)) allRows.push({ uid: m.uid, name: m.name, email: m.email, sub: null }); });
+
+        const analytics = computeClassAnalytics(ex, subs);
+        const subCnt = analytics.submittedSubs.length;
+        const qLen = (ex.questions || []).length;
+        const avgScore = subCnt > 0 ? (analytics.submittedSubs.reduce((a, s) => a + (Number(s.score) || 0), 0) / subCnt).toFixed(1) : '—';
+        const avgPct = subCnt > 0 && qLen > 0 ? Math.round((Number(avgScore) / qLen) * 100) : 0;
+        const filteredMissed = analytics.missedQuestions.filter(m => inspectState.classTopicFilter === 'all' || m.topic === inspectState.classTopicFilter);
+        const visibleMissed = inspectState.showAllMissed ? filteredMissed : filteredMissed.slice(0, 12);
+        const topWeak = analytics.topicRows.filter(t => t.wrongAttempts > 0).slice(0, 3);
+
+        return `
+          <div class="space-y-5">
+            <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div class="flex items-start gap-3">
+                <button onclick="setExamCenterMode('list')" class="px-3.5 py-2 rounded-xl bg-creamSoft text-ink font-bold text-xs shrink-0">← Quay lại</button>
+                <div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="px-2.5 py-0.5 rounded-lg bg-lavender/45 text-lavenderDeep font-mono text-xs font-extrabold">${escapeHtml(ex.classCode)}</span>
+                    <span class="text-xs font-bold text-mintDeep">● Tự cập nhật mỗi 6 giây</span>
+                  </div>
+                  <h2 class="font-display text-xl font-bold text-ink mt-1">${escapeHtml(ex.title)}</h2>
+                  <p class="text-xs text-inkLight">Thời gian: ${ex.durationMin} phút • ${qLen} câu • Ngưỡng cảnh báo: ${ex.maxLeaves || 0} lần rời trang${subCnt > 0 ? ` • Điểm TB lớp: <strong class="text-lavenderDeep">${avgScore}/${qLen} (${avgPct}%)</strong>` : ''}</p>
+                </div>
+              </div>
+              <div class="flex flex-wrap gap-2 shrink-0">
+                ${subCnt > 0 ? `<button onclick="copyClassWeaknessReport('${escapeJsInAttr(ex.id)}')" class="px-3.5 py-2 rounded-xl bg-lavender/35 text-lavenderDeep font-extrabold text-xs">📋 Copy báo cáo lớp</button>` : ''}
+                <button onclick="refreshProctoredData()" class="px-4 py-2 rounded-xl bg-skyPastel/70 text-skyDeep font-extrabold text-xs"><i class="fa-solid fa-arrows-rotate mr-1"></i> Cập nhật ngay</button>
+                <button onclick="closeProctoredExamCenter()" class="px-4 py-2 rounded-xl bg-ink text-white font-bold text-xs">✕ Đóng</button>
+              </div>
+            </div>
+
+            <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 overflow-x-auto">
+              <h3 class="font-display font-bold text-base text-ink mb-3">🛡️ Bảng Giám Sát Học Sinh & Kiểm Tra Bài Làm (${allRows.length} học viên)</h3>
+              ${allRows.length === 0 ? '<div class="py-8 text-center text-xs font-bold text-inkLight">Chưa có học viên nào.</div>' : `
+                <table class="w-full text-left border-collapse min-w-[780px]">
+                  <thead>
+                    <tr class="border-b-2 border-creamSoft text-[11px] uppercase text-inkLight">
+                      <th class="py-2.5 px-3">Học sinh</th>
+                      <th class="py-2.5 px-3">Trạng thái</th>
+                      <th class="py-2.5 px-3">Điểm số</th>
+                      <th class="py-2.5 px-3">Rời trang</th>
+                      <th class="py-2.5 px-3">Thời gian rời</th>
+                      <th class="py-2.5 px-3">Copy</th>
+                      <th class="py-2.5 px-3 text-right">Kiểm tra & Thao tác</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-creamSoft text-xs">
+                    ${allRows.map(row => {
+                      const s = row.sub;
+                      if (!s) return `<tr><td class="py-3 px-3"><div class="font-bold text-ink">${escapeHtml(row.name)}</div><div class="text-[10px] text-inkLight">${escapeHtml(row.email || '')}</div></td><td class="py-3 px-3"><span class="px-2.5 py-1 rounded-full bg-creamSoft text-inkLight font-bold text-[11px]">⏳ Chưa làm</span></td><td class="py-3 px-3 text-inkLight" colspan="5">—</td></tr>`;
+                      const lc = s.leaveCount || 0;
+                      const badgeCls = lc === 0 ? 'bg-mint/60 text-mintDeep' : (lc >= (ex.maxLeaves || 3) ? 'bg-blushDeep text-white' : 'bg-butter/85 text-butterDeep');
+                      return `<tr class="${lc >= (ex.maxLeaves || 3) ? 'bg-blush/10' : ''}">
+                        <td class="py-3 px-3"><div class="font-bold text-ink">${escapeHtml(row.name)}</div><div class="text-[10px] text-inkLight">${escapeHtml(row.email || '')}</div></td>
+                        <td class="py-3 px-3">${s.status === 'submitted' ? '<span class="px-2.5 py-1 rounded-full bg-mint/60 text-mintDeep font-extrabold text-[11px]">✅ Đã nộp</span>' : (s.currentlyAway ? '<span class="px-2.5 py-1 rounded-full bg-blushDeep text-white font-extrabold text-[11px] animate-pulse">🚨 Đang rời trang!</span>' : '<span class="px-2.5 py-1 rounded-full bg-skyPastel/75 text-skyDeep font-extrabold text-[11px]">✍️ Đang làm</span>')}</td>
+                        <td class="py-3 px-3 font-extrabold text-ink">${s.status === 'submitted' ? `${s.score}/${s.total} (${Math.round((s.score / Math.max(1, s.total)) * 100)}%)` : 'Đang làm...'}</td>
+                        <td class="py-3 px-3"><span class="px-2.5 py-1 rounded-full font-extrabold text-[11px] ${badgeCls}">${lc} lần</span></td>
+                        <td class="py-3 px-3 font-extrabold ${s.totalAwaySec > 0 ? 'text-blushDeep' : 'text-mintDeep'}">${formatDurationSec(s.totalAwaySec || 0)}${s.maxSingleAwaySec ? `<div class="text-[10px] font-semibold text-inkLight">Lâu nhất: ${formatDurationSec(s.maxSingleAwaySec)}</div>` : ''}</td>
+                        <td class="py-3 px-3 font-bold ${(s.copyAttempts || 0) > 0 ? 'text-blushDeep' : 'text-inkLight'}">${s.copyAttempts || 0} lần</td>
+                        <td class="py-3 px-3 text-right">
+                          <div class="inline-flex flex-wrap justify-end gap-1.5">
+                            <button data-sparkle="1" onclick="openStudentSubmissionInspector('${escapeJsInAttr(s.id)}')" class="px-3 py-1.5 rounded-xl bg-gradient-to-r from-lavenderDeep to-skyDeep text-white font-extrabold text-[11px] shadow-sm">🔍 Xem bài làm</button>
+                            <button onclick="openAwayLogModal('${escapeJsInAttr(s.id)}')" class="px-2.5 py-1.5 rounded-xl bg-lavender/35 text-lavenderDeep font-extrabold text-[11px]">Nhật ký (${(s.awayLogs || []).length})</button>
+                            <button onclick="resetStudentExamAttempt('${escapeJsInAttr(s.id)}')" class="px-2.5 py-1.5 rounded-xl bg-blush/45 text-blushDeep font-bold text-[11px]">Cho làm lại</button>
+                          </div>
+                        </td>
+                      </tr>`;
+                    }).join('')}
+                  </tbody>
+                </table>`}
+            </div>
+
+            ${subCnt > 0 ? `
+              <div class="bg-white rounded-3xl border-2 border-lavender/60 shadow-card p-5 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 class="font-display font-bold text-base sm:text-lg text-ink">📊 Bảng Tóm Tắt Phần Thì / Ngữ Pháp / Chủ Đề Hay Sai (Toàn Lớp — ${subCnt} bài nộp)</h3>
+                    <p class="text-xs text-inkLight mt-0.5">Tự động gom toàn bộ ${qLen} câu theo chuyên đề, xếp từ phần lớp sai nhiều nhất để ưu tiên ôn tập.</p>
+                  </div>
+                  ${inspectState.classTopicFilter !== 'all' ? `<button onclick="setClassAnalyticsTopicFilter('all')" class="px-3 py-1.5 rounded-xl bg-lavender/35 text-lavenderDeep font-extrabold text-xs">✕ Hiện tất cả</button>` : ''}
+                </div>
+
+                ${topWeak.length > 0
+                  ? `<div class="p-3.5 rounded-2xl bg-blush/15 border border-blushDeep/35 text-xs text-ink">🔥 <strong>Chuyên đề lớp yếu nhất:</strong> ${topWeak.map(t => `<span class="inline-block px-2.5 py-0.5 m-0.5 rounded-lg bg-white border border-blushDeep/40 font-extrabold text-blushDeep">${escapeHtml(t.topic)} (${t.wrongRate}% sai • ${t.wrongAttempts}/${t.totalAttempts} lượt)</span>`).join('')}</div>`
+                  : `<div class="p-3.5 rounded-2xl bg-mint/25 border border-mintDeep/40 text-xs font-extrabold text-mintDeep">🎉 Cả lớp làm đúng 100% tất cả các chuyên đề!</div>`}
+
+                <div class="overflow-x-auto">
+                  <table class="w-full text-left border-collapse min-w-[640px]">
+                    <thead>
+                      <tr class="border-b-2 border-creamSoft text-[11px] uppercase text-inkLight">
+                        <th class="py-2.5 px-3">Phần Thì / Ngữ Pháp / Chủ Đề</th>
+                        <th class="py-2.5 px-3 text-center">Số câu</th>
+                        <th class="py-2.5 px-3 text-center">Lượt sai</th>
+                        <th class="py-2.5 px-3">Tỷ lệ sai TB</th>
+                        <th class="py-2.5 px-3">Đánh giá</th>
+                        <th class="py-2.5 px-3 text-right">Lọc câu sai</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-creamSoft text-xs">
+                      ${analytics.topicRows.map(tr => {
+                        const b = getRateBadge(tr.wrongRate);
+                        const act = inspectState.classTopicFilter === tr.topic;
+                        return `<tr class="${act ? 'bg-lavender/20' : 'hover:bg-cream/55'}">
+                          <td class="py-3 px-3 font-bold text-ink">${escapeHtml(tr.topic)}</td>
+                          <td class="py-3 px-3 text-center font-bold text-inkLight">${tr.qCount} câu</td>
+                          <td class="py-3 px-3 text-center font-extrabold ${tr.wrongAttempts > 0 ? 'text-blushDeep' : 'text-mintDeep'}">${tr.wrongAttempts}/${tr.totalAttempts}</td>
+                          <td class="py-3 px-3 w-40"><div class="flex items-center gap-2"><div class="flex-1 h-2.5 rounded-full bg-creamSoft overflow-hidden"><div class="h-full ${b.bar}" style="width:${tr.wrongRate}%"></div></div><span class="font-extrabold text-[11px] w-9 text-right">${tr.wrongRate}%</span></div></td>
+                          <td class="py-3 px-3"><span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${b.cls}">${b.label}</span></td>
+                          <td class="py-3 px-3 text-right"><button onclick="setClassAnalyticsTopicFilter('${escapeJsInAttr(act ? 'all' : tr.topic)}')" class="px-2.5 py-1 rounded-xl ${act ? 'bg-lavenderDeep text-white' : 'bg-lavender/35 text-lavenderDeep'} font-extrabold text-[11px]">${act ? 'Đang lọc ✓' : 'Xem câu sai'}</button></td>
+                        </tr>`;
+                      }).join('')}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="bg-white rounded-3xl border-2 border-creamSoft shadow-card p-5 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 class="font-display font-bold text-base sm:text-lg text-ink">🎯 Câu Hỏi Học Sinh Hay Sai Nhất (${filteredMissed.length} câu${inspectState.classTopicFilter !== 'all' ? ` • ${escapeHtml(inspectState.classTopicFilter)}` : ''})</h3>
+                    <p class="text-xs text-inkLight mt-0.5">Bấm vào tên học sinh bất kỳ để mở ngay bài làm tại đúng câu đó.</p>
+                  </div>
+                  ${filteredMissed.length > 12 ? `<button onclick="toggleShowAllClassMissed()" class="px-3.5 py-2 rounded-xl bg-lavender/35 text-lavenderDeep font-extrabold text-xs">${inspectState.showAllMissed ? 'Thu gọn Top 12' : `Xem toàn bộ ${filteredMissed.length} câu sai`}</button>` : ''}
+                </div>
+                ${visibleMissed.length === 0 ? '<div class="py-6 text-center text-xs font-extrabold text-mintDeep">✅ Không có câu nào bị sai trong phần đã chọn!</div>' : `
+                  <div class="space-y-3">
+                    ${visibleMissed.map(item => `
+                      <div class="p-4 rounded-2xl border-2 ${item.wrongRate >= 50 ? 'bg-blush/10 border-blushDeep/50' : 'bg-cream/55 border-creamSoft'} space-y-2">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                          <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="px-2.5 py-0.5 rounded-lg bg-blushDeep text-white text-[11px] font-extrabold">Câu ${item.idx + 1} • ${item.wrongCnt}/${item.totalSubs} HS sai (${item.wrongRate}%)</span>
+                            <span class="px-2.5 py-0.5 rounded-lg bg-butter/85 text-butterDeep text-[10px] font-extrabold">${escapeHtml(item.topic)}</span>
+                          </div>
+                          <span class="text-xs font-extrabold text-mintDeep">✅ Đáp án: ${escapeHtml(formatAnsText(item.q, item.q.answer))}</span>
+                        </div>
+                        <div class="font-bold text-xs sm:text-sm text-ink leading-relaxed">${escapeHtml(item.q.q)}</div>
+                        <div class="flex flex-wrap gap-1.5 pt-1">
+                          ${item.wrongStudents.map(ws => `<button onclick="openStudentSubmissionInspector('${escapeJsInAttr(ws.subId)}', ${item.idx})" class="px-2.5 py-1 rounded-xl bg-white border border-blushDeep/40 text-[11px] hover:border-blushDeep"><strong class="text-ink">${escapeHtml(ws.name)}</strong>: <span class="text-blushDeep font-bold">${escapeHtml(ws.picked)}</span></button>`).join('')}
+                        </div>
+                        ${item.q.explain ? `<div class="text-[11px] text-inkLight bg-white/90 p-2.5 rounded-xl"><strong>💡 Giải thích:</strong> ${escapeHtml(item.q.explain)}</div>` : ''}
+                      </div>
+                    `).join('')}
+                  </div>`}
+              </div>
+            ` : ''}
+          </div>`;
+      };
+
+      renderExamOverlay = function() {
+        const el = ensureExamOverlayDom();
+        if (!examCenterState.open) return;
+        const teacher = isExamTeacher();
+        let inner = '';
+        if (examCenterState.mode === 'take' && examCenterState.session) inner = renderStudentTakeExamView();
+        else if (examCenterState.mode === 'result') inner = renderStudentExamResultView();
+        else if (teacher && examCenterState.mode === 'create') inner = renderTeacherCreateExamView();
+        else if (teacher && examCenterState.mode === 'inspect') inner = renderTeacherInspectSubmissionView();
+        else if (teacher && examCenterState.mode === 'monitor') inner = renderTeacherMonitorExamView();
+        else inner = teacher ? renderTeacherExamListView() : renderStudentExamListView();
+
+        const keepScroll = ['take', 'monitor', 'inspect'].includes(examCenterState.mode);
+        const prevScroll = keepScroll ? el.scrollTop : 0;
+        el.innerHTML = `<div class="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-7">${inner}</div>`;
+        if (prevScroll) el.scrollTop = prevScroll;
+      };
+
+      window.openStudentSubmissionInspector = (subId, jumpIdx = null) => {
+        stopExamMonitorPolling();
+        inspectState.subId = subId;
+        inspectState.statusFilter = 'all';
+        inspectState.topicFilter = 'all';
+        inspectState.searchQuery = '';
+        examCenterState.mode = 'inspect';
+        renderExamOverlay();
+        const el = document.getElementById('cg-exam-overlay');
+        if (jumpIdx !== null && jumpIdx !== undefined) setTimeout(() => window.jumpToInspectQuestion(jumpIdx), 60);
+        else if (el) el.scrollTop = 0;
+      };
+
+      window.setInspectStatusFilter = (flt) => { inspectState.statusFilter = flt; renderExamOverlay(); };
+      window.setInspectTopicFilter = (topic) => { inspectState.topicFilter = topic; renderExamOverlay(); };
+      window.setClassAnalyticsTopicFilter = (topic) => { inspectState.classTopicFilter = topic; renderExamOverlay(); };
+      window.toggle
   </script>
 </body>
 </html>
